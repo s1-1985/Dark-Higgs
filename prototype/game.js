@@ -16104,15 +16104,24 @@ function matchOutlook(side, who, S, prev, now) {
 // 第233弾: 情報のない序盤には、公開マップ上の自軍未保有拠点も「情報を得る道」として読む。
 // 収集期全体に適用した初案では狩人の交戦が消失した。時間原則の序盤の窓に限定する。
 // 自軍保有か否か・既知の拠点座標・既存 CAP_RANGE のみ。相手が占有した真値は区別しない。
+// 第253弾: 序盤窓の後も、条件を絞って継続する。狩人の交戦が消えた初案との差は局面を
+// quiet (推定も露出もなく、索敵行動中ですらない完全な静穏) のみに限る点で、search は含めない。
+// あわせて収集期 (THEORY.time.gatherUntil) の内側・見通しが優勢でない時に限る。実測 (m253/diag253b):
+// 窓後の評価で本条件に当たるのは両陣営とも1試合に 0〜21 回で、狩人系 (agg-31337) の自機側は
+// quiet に入らないため 0 回だった。post=true の機会は bases 側で序盤ボーナス (+0.15) を付けない。
 function trunkBaseOpportunity(c) {
     const { S, J, who, now, side } = c;
     const out = { cols: 0, nodes: 0 };
-    if (!who || now >= THEORY.time.earlyUntil || S.seen || S.est || S.expo > 0 || S.ammoOut ||
-        (J.phase !== 'quiet' && J.phase !== 'search')) return out;
+    if (!who || S.seen || S.est || S.expo > 0 || S.ammoOut) return out;
+    const early = now < THEORY.time.earlyUntil;
+    const post = !early && now < THEORY.time.gatherUntil && J.phase === 'quiet' && c.O && c.O.stance !== 'ahead';
+    if (!early && !post) return out;
+    if (J.phase !== 'quiet' && J.phase !== 'search') return out;
     const me = side === 'p' ? 'player' : 'enemy';
     const near = q => q.owner !== me && Math.hypot(q.x - who.x, q.y - who.y) < CAP_RANGE;
     for (const q of structures) if (q.type === 'colony' && near(q)) out.cols++;
     for (const q of resourceNodes) if (near(q)) out.nodes++;
+    if (post && (out.cols || out.nodes)) out.post = true;
     return out;
 }
 // 第234弾: 立て直しは耐久の不足そのものではなく、実行できる修理の機会として読む。
@@ -16155,7 +16164,15 @@ const PRINCIPLES = [
         const S = c.S;
         if (!S.wK && !S.wM) return { str: 0, why: 'ビームのみ — 弾薬の概念なし' };
         const ammoF = S.ammo != null ? S.ammo : 1;
-        const str = S.ammoOut ? 1 : ammoF < 0.45 ? Math.min(1, (0.45 - ammoF) / 0.45) * 0.9 : 0;
+        // 第253弾: 勾配の開始を 0.45 から 0.8 へ広げた。S.ammo はミサイル加重 (1発=実弾16発換算) のため、
+        // 撃ち合った艦はミサイルを使い切った水準 (≈0.6) に滞留し、従来の開始線 0.45 には自然な試合では
+        // 一度も届かなかった (m253 診断: 全6設定で supply 最大0)。実測の分布は 無傷=1.00 のまま /
+        // 小規模な消費=0.80 で停止 / 交戦した艦=0.52〜0.73 に滞留。開始線 0.8 は SKC の既存の被ダメ線
+        // (st_storm の hpF<=0.8) と同じ「8割を切ったら消耗」の線で、小規模消費の止まる 0.80 には
+        // 厳密に (<) 届かない。勾配の上限 (0.9) へ達する点は、実際の補給行動 (supplyNeed・第139弾) が
+        // 「ミサイルを使い切った艦」を補給要とみなす水準に置いた — S.ammo 換算で強襲艦の plateau ≈0.60
+        // (実測)。そこから先 (実弾も減っていく領域) は上限のまま、両弾薬0 で 1 になる。
+        const str = S.ammoOut ? 1 : ammoF < 0.8 ? Math.min(1, (0.8 - ammoF) / (0.8 - 0.6)) * 0.9 : 0;
         if (!str) return { str, why: '残弾 ' + Math.round(ammoF * 100) + '% — 補給の圧は無い' };
         const site = _restockSite(c.side, c.who.x, c.who.y); // 補給先の見え方は信念側の既存の読み (stratExtra と同じ)
         return { str, why: S.ammoOut ? '両弾薬0 — ' + (site ? '補給先は見えている' : '補給先が見えない') : '残弾 ' + Math.round(ammoF * 100) + '% — 補給を意識する水準' };
@@ -16168,8 +16185,9 @@ const PRINCIPLES = [
         if (diff >= 2) str *= 0.6; // 支配で大きく先行していれば、さらに争う圧は下がる
         const B = c.baseOpp;
         // 既存の拠点差・序盤の係数を自軍未保有の機会にも適用。欠損と機会は足さず強い方を採る。
+        // 第253弾: 序盤窓後の機会 (B.post) には序盤ボーナス (+0.15) を付けない (本体の式でも +0.15 は位相 early の時だけ)。
         if (B && (B.cols || B.nodes)) {
-            let opportunity = 0.25 + 0.22 * B.cols + 0.06 * B.nodes + 0.15;
+            let opportunity = 0.25 + 0.22 * B.cols + 0.06 * B.nodes + (B.post ? 0 : 0.15);
             if (gameState.mode === 'sd') opportunity *= 1.3;
             if (diff >= 2) opportunity *= 0.6;
             str = Math.max(str, opportunity);
@@ -16181,6 +16199,17 @@ const PRINCIPLES = [
         if (O.stance === 'ahead' && O.phase === 'late') str += 0.15; // 終盤の優勢は守り切る価値が高い
         // 既存の局面確信度をそのまま立て直し要求に使う (数値は追加しない)。
         if (c.hullRecovery) return { str: sitConf(c.S, null, 'recover'), aim: 'recover', why: c.hullRecovery === 'active' ? '退き際以下・修理中 — 回復を守る' : '退き際以下・修理可能 — 戦力を立て直す' };
+        // 第253弾: 被ダメ時の立て直し需要 (修理機会が無い場合の緩い経路)。修理ルートは退き際
+        // (retreatT ≈ 0.29) 以下＋修理手段が条件で、自然な試合では一度も発火しなかった (m253 診断)。
+        // 線は SKC の既存の被ダメ線 (st_storm の hpF<=0.8) で、そこから退き際まで勾配を付ける
+        // (退き際で上限 0.9 — それ以下は修理ルートが引き継ぐ)。条件は sitRaw.recover と同じ
+        // 「追われていない」 (expo<=1・hitS>15) に目視・ミサイルなしを加えたもの。戦闘の最中や
+        // 無傷の艦では立たない。aim は 'damaged' で、修理優先 (repairPriority) にはしない。
+        if (c.S.hpF < 0.8 && !c.S.seen && !c.S.msl && c.S.expo <= 1 && c.S.hitS > 15) {
+            const line = c.S.retreatT != null ? c.S.retreatT : 0.29;
+            const dstr = Math.min(1, (0.8 - c.S.hpF) / Math.max(0.1, 0.8 - line)) * 0.9;
+            return { str: dstr, aim: 'damaged', why: '耐久 ' + Math.round(c.S.hpF * 100) + '% まで被ダメ — 追われていない間に立て直す' };
+        }
         if (c.S.hpF < 0.35) str *= 0.5; // 修理機会がなければ従来の温存評価
         return { str: Math.min(1, str), why: '見通し ' + _STANCE_JP[O.stance] + (O.stance === 'ahead' ? ' — 消耗を避けて勝ち切る' : O.stance === 'behind' ? ' — 温存では覆らない' : ' — 互角では温存は半分だけ') };
     } },
@@ -16220,6 +16249,9 @@ const PRINCIPLE_POSTURE = {
     preserve:  { press: 0, veil: 0.4, expand: 0.5, ambush: 0.5, recover: 0.4 },
     // 実行可能な修理を守る姿勢。既存供給原則の recover=1 と同じ要求。
     'preserve.recover': { press: 0, veil: 0, expand: 0, ambush: 0, recover: 1 },
+    // 第253弾: 被ダメ時の立て直し。veil/ambush は preserve 本来の行の値、expand は表の弱い値 (exposure 行と同じ 0.1)、
+    // recover は供給原則と同じ強い要求 (1.0)。新しい係数は設けていない。
+    'preserve.damaged': { press: 0, veil: 0.4, expand: 0.1, ambush: 0.5, recover: 1.0 },
     decisive:  { press: 1.0, veil: 0.1, expand: 0.2, ambush: 0.1, recover: 0 },
     'time.early': { press: 0, veil: 0.7, expand: 0.8, ambush: 0.3, recover: 0 },
     'time.mid':   { press: 0.2, veil: 0.3, expand: 0.3, ambush: 0.2, recover: 0 },
@@ -16553,7 +16585,7 @@ function trunkStep(F, S, J) {
     for (const id of DOC_IDS) { scores[id] = 0; contrib[id] = {}; wsum[id] = 0; csum[id] = 0; }
     for (const pr of PRINCIPLES) {
         const rec = prin[pr.id]; if (!rec) continue;
-        const rowKey = pr.id === 'winpath' ? 'winpath.' + (rec.aim || 'sink') : pr.id === 'time' ? 'time.' + O.phase : pr.id === 'infoFirst' && rec.aim === 'expand' ? 'infoFirst.expand' : pr.id === 'preserve' && rec.aim === 'recover' ? 'preserve.recover' : pr.id;
+        const rowKey = pr.id === 'winpath' ? 'winpath.' + (rec.aim || 'sink') : pr.id === 'time' ? 'time.' + O.phase : pr.id === 'infoFirst' && rec.aim === 'expand' ? 'infoFirst.expand' : pr.id === 'preserve' && rec.aim === 'recover' ? 'preserve.recover' : pr.id === 'preserve' && rec.aim === 'damaged' ? 'preserve.damaged' : pr.id;
         const row = PRINCIPLE_POSTURE[rowKey]; if (!row) continue;
         for (const id of DOC_IDS) { const w = row[id] || 0; if (w) { const v = rec.str * w; scores[id] += v; wsum[id] += w; csum[id] += v; if (v) contrib[id][pr.id] = v; } }
     }
