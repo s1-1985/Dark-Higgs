@@ -13074,7 +13074,9 @@ function fireAtPoint(wx, wy) {
     if (wType === 'missile') {
         if (player.missileReloading) { logMessage('WEP: ミサイル リロード中 (' + Math.ceil(player.missileReloadTimer / 60) + '秒)', 'warning-msg'); return; }
         if (!useMissileAmmo()) return;
-        const mp = new Projectile(player.x, player.y, { x: wx, y: wy, hp: 999, radius: 1 }, true, 'missile', 1.0);
+        // 第255弾 (不具合修正): 座標射撃のミサイルにも終末シーカーを付ける (seek)。旧: 目標に seek が無く、推定点へ飛んで消えるだけで
+        //   誤差100uでも当たらなかった。敵のミサイルは推定点へ撃つと必ずシーカーが働く (Projectile.update) — 自機側だけの非対称だった
+        const mp = new Projectile(player.x, player.y, { x: wx, y: wy, hp: 999, radius: 1, seek: true }, true, 'missile', 1.0);
         mp.ox = player.x; mp.oy = player.y;
         _armMirv(mp); // 第32弾
         projectiles.push(mp);
