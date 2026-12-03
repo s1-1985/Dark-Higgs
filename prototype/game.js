@@ -82,7 +82,8 @@ const CORE = {
     visMin: 450, visK: 3200,                 // 相手が見える距離 = visMin + visK×(相手の光+熱の半分) (見る側の霧の届く範囲も超えない)
     spawnDist: 16000, spawnVar: 3000,         // 開始の距離 (旧 28000〜38000)
     colonyR: 5000, colonies: 3,               // 中央から5000uの三角に3つ
-    scoreWin: 300, timeLimit: 36000,          // 300点か10分
+    scoreWin: 450, timeLimit: 54000,          // 第256弾: 450点か15分 (旧 300点・10分 — 移動が遅く倍速にすると体感1分で決着した)
+    speedMul: 1.8,                            // 第256弾: コア試作の移動の速さ (自機も敵も同じ)。倍速なしで遊べる長さにする
     map: { node: 0, cache: 0, derelict: 0, convoy: 0, fluct: 2, wreck: 0, thermal: 3, storm: 2, rock: 4, cloud: 45 },
     loadout: { w: ['kinetic', 'missile'], ammoK: 2, ammoM: 4, noise: 1, repair: 1, mat: 0 },
 };
@@ -97,6 +98,7 @@ function coreScoreTick() {
     if (!coreMode || _frameCount % 60) return;
     for (const q of structures) if (q.type === 'colony') { if (q.owner === 'player') coreScore.p++; else if (q.owner === 'enemy') coreScore.e++; }
     coreScore.f = _frameCount;
+    coreHudUpdate();
     const t = document.getElementById('sd-progress-text');
     if (t) t.textContent = '点 自' + coreScore.p + ' — 敵' + coreScore.e + ' / ' + CORE.scoreWin + ' (残り' + Math.max(0, Math.ceil((CORE.timeLimit - _frameCount) / 60)) + '秒)';
     const f = document.getElementById('sd-progress-fill'); if (f) f.style.width = Math.min(100, Math.max(coreScore.p, coreScore.e) / CORE.scoreWin * 100) + '%';
@@ -108,6 +110,60 @@ function coreWinner() {
     if (coreScore.e >= CORE.scoreWin && coreScore.e > coreScore.p) return 'e';
     if (_frameCount >= CORE.timeLimit && coreScore.p !== coreScore.e) return coreScore.p > coreScore.e ? 'p' : 'e';
     return null;
+}
+// 第256弾: 点数を画面上部に大きく (占有数＝毎秒の点・残り時間・勝ちまでの点)
+function _coreEl(id, cls, html) {
+    let el = document.getElementById(id);
+    if (!el) { el = document.createElement('div'); el.id = id; el.className = cls; (document.getElementById('ui-layer') || document.body).appendChild(el); } // Codex指摘: UI層の重なり順の中に置く (記録画面・終了画面より下)
+    if (html !== undefined) el.innerHTML = html;
+    return el;
+}
+function coreHudUpdate() {
+    if (!coreMode) { const el = document.getElementById('core-score'); if (el) el.style.display = 'none'; return; }
+    const nP = coloniesOwned('player'), nE = coloniesOwned('enemy'), left = Math.max(0, Math.ceil((CORE.timeLimit - _frameCount) / 60));
+    const mm = Math.floor(left / 60), ss = String(left % 60).padStart(2, '0');
+    const el = _coreEl('core-score', 'core-score',
+        '<span class="cs-p">自 <b>' + coreScore.p + '</b><i>+' + nP + '/秒</i></span>' +
+        '<span class="cs-mid">' + CORE.scoreWin + '点で勝ち<br>残り ' + mm + ':' + ss + '</span>' +
+        '<span class="cs-e"><i>+' + nE + '/秒</i><b>' + coreScore.e + '</b> 敵</span>' +
+        '<span class="cs-bar"><span class="cs-fp" style="width:' + Math.min(100, coreScore.p / CORE.scoreWin * 100) + '%"></span><span class="cs-fe" style="width:' + Math.min(100, coreScore.e / CORE.scoreWin * 100) + '%"></span></span>');
+    el.style.display = '';
+}
+// 第256弾: 試合の始めにルールを出す (人の操作の試合は読み終えるまで止める)
+function coreBriefShow() {
+    const el = _coreEl('core-brief', 'core-brief',
+        '<div class="cb-title">コア試作 — 先に見つけて、先に撃つ</div>' +
+        '<ul><li>中央のコロニー3つ。<b>占有したコロニー1つにつき毎秒1点</b> (600u以内に8秒・相手が居ると進まない)</li>' +
+        '<li><b>' + CORE.scoreWin + '点</b>か<b>' + Math.round(CORE.timeLimit / 3600) + '分</b>で多い方の勝ち。撃沈しても勝ち</li>' +
+        '<li>機関を止めて漂えばほぼ聞こえない。動くと全周に聞こえる。魚雷は射程' + CORE.mslRange + 'u・気付かれる前に当てれば×' + CORE.ambushMul + '</li></ul>' +
+        '<button class="btn" id="cb-ok">了解</button>');
+    el.style.display = '';
+    const close = () => { el.style.display = 'none'; if (el._paused) { el._paused = false; togglePause(false); } };
+    el.querySelector('#cb-ok').onclick = close;
+    if (!comDemo && !playReplay) { el._paused = true; togglePause(true); } else setTimeout(close, 7000);
+}
+// 第256弾: 結果を画面中央に (点数か撃沈か)
+function coreResultShow(win, how) {
+    const el = _coreEl('core-result', 'core-result' + (win ? ' win' : ' lose'),
+        '<div class="cr-h">' + (win ? '勝利' : '敗北') + '</div><div class="cr-s">' + how + '</div><div class="cr-n">自 ' + coreScore.p + ' — ' + coreScore.e + ' 敵</div>');
+    el.style.display = '';
+    setTimeout(() => { el.style.display = 'none'; }, 5000);
+}
+// 第256弾: COMの点数の理屈 (自機COMも敵も同じ関数)。点差か占有数で負けている/並んでいる間は 最寄りの自分のものでないコロニーを取りに行く
+//   勝っている (占有数が多く、このまま行けば先に勝ち点へ届く) なら null = 従来の動き (待ち伏せ・索敵で守る)
+function coreObjective(side, x, y, who) {
+    if (!coreMode) return null;
+    const me = side === 'p' ? 'player' : 'enemy', op = side === 'p' ? 'enemy' : 'player';
+    const nMe = coloniesOwned(me), nOp = coloniesOwned(op), sMe = side === 'p' ? coreScore.p : coreScore.e, sOp = side === 'p' ? coreScore.e : coreScore.p;
+    if (nMe > nOp) {
+        const meT = (CORE.scoreWin - sMe) / nMe, opT = nOp > 0 ? (CORE.scoreWin - sOp) / nOp : Infinity, left = (CORE.timeLimit - _frameCount) / 60;
+        if (meT < opT && sMe + nMe * left > sOp + nOp * left) return null;
+    }
+    return gatherPick(side, x, y, 'any', Infinity, who);
+}
+function coreObjWhy(side) {
+    const me = side === 'p' ? 'player' : 'enemy', op = side === 'p' ? 'enemy' : 'player';
+    return '点数 ' + (side === 'p' ? coreScore.p + '対' + coreScore.e : coreScore.e + '対' + coreScore.p) + '・占有 ' + coloniesOwned(me) + '対' + coloniesOwned(op);
 }
 // 試合の設定から始める時に呼ぶ: モードと艦種・積み込みをコア試作に揃える (戻り値: コアか)
 function coreApplyCfg() {
@@ -1697,7 +1753,7 @@ const MOVE_SPEED_MULT = 1.5; // 全艦共通の移動速度倍率 (自機/敵対
 const SPEED_BASE = 2.4;
 // 艦種・機関出力(%)・ゲインから巡航速度(u/frame)を求める共通式。シグネチャの「機関負荷」もこれで正規化する
 function shipCruiseSpeed(cls, enginePct, gain) {
-    return (enginePct / 100) * gain * SPEED_BASE * (SHIP_MAX_SPEED_MULT[cls] || 1) * MOVE_SPEED_MULT;
+    return (enginePct / 100) * gain * SPEED_BASE * (SHIP_MAX_SPEED_MULT[cls] || 1) * MOVE_SPEED_MULT * (coreMode ? CORE.speedMul : 1); // 第256弾: コア試作は速い
 }
 const SHIP_ACCEL_RATE = { carrier: 0.00075, assault: 0.002, stealth: 0.0065 }; // 最高速度到達まで加速率/frame。第16弾: 潜航型 0.004→0.0065 (撃って離れる初動を速く)
 const STEALTH_WAKE_MULT = 0.55; // 第16弾: 潜航型の艦体は霧に残す航跡が浅い (自機/敵の潜航型とも)
@@ -7691,6 +7747,8 @@ function startHumanMatch(shipType) {
 function startGame(shipType) {
     if (!(cfgMatch() && comCfg.mode === 'core')) coreMode = false; // 第255弾: 設定画面のコア試作以外から始まる試合は必ず通常
     coreScore = { p: 0, e: 0, f: 0 };
+    for (const id of ['core-score', 'core-brief', 'core-result']) { const el = document.getElementById(id); if (el) el.style.display = 'none'; } // 第256弾
+    if (coreMode) setTimeout(() => { coreHudUpdate(); coreBriefShow(); }, 400);
     WEAPON_RANGE.missile = coreMode ? CORE.mslRange : 2200; // 第255弾: 魚雷の射程 (通常は 2200 のまま)
     if (debugMode) toggleDebugMode(false); // 第73弾: 出撃のたびにデバッグ(無敵・凍結)を切る — 前の試合の無敵が次の試合に残っていた
     try { bgmMatchStart(); sfx('sys_battle_start', 0.9); } catch (e) {}
@@ -7727,7 +7785,7 @@ function startGame(shipType) {
     const _rgl = document.getElementById('repair-drone-label'); if (_rgl) _rgl.textContent = 'REGEN';
     // S&D進捗バーの表示制御
     const sdBar = document.getElementById('sd-progress-bar');
-    if (sdBar) sdBar.style.display = (gameState.mode === 'sd' || coreMode) ? 'block' : 'none'; // 第255弾: コア試作は点数を出す
+    if (sdBar) sdBar.style.display = gameState.mode === 'sd' ? 'block' : 'none'; // 第256弾: コア試作の点数は画面上部の大きな表示へ (ミニマップ下は出さない)
     updateTopUI();
     generateSector();
     if (!gameLoopRunning) {
@@ -20244,6 +20302,10 @@ function itemStale(I, x, y, now) {
     return now - I.f > 54000 || (now - I.f > 18000 && now - I.bf > 3600);
 }
 function enemyItemStep(e) {
+    if (coreMode && !e._item && e.type !== 'fighter' && e.aiState !== 'combat' && !e._hiding && !incomingMissile(e, true) && !((_frameCount + e.uid) % 60)) { // 第256弾: コア試作 — 自機COMと同じ coreObjective
+        const g = coreObjective('e', e.x, e.y, e);
+        if (g && !(e._hunt && e._hunt.k && e._hunt.k !== 'prowl')) { if (e._hunt) e._hunt = null; e._item = { o: g, f: _frameCount, core: true }; comThinkEvent('e', '点数: ' + coreObjWhy('e') + ' → ' + (g.owner === 'player' ? '相手のコロニーを奪いに行く' : 'コロニーを取りに行く') + ' (' + _dirTxt(e.x, e.y, g.x, g.y) + ')', 'e' + e.uid); }
+    }
     const I = e._item; if (!I || e.type === 'fighter') return false;
     const now = _frameCount, o = I.o, isNode = !o.type, isDer = o.type === 'derelict';
     const gone = isDer ? !!o.salvaged : o.owner === 'enemy';
@@ -21970,8 +22032,12 @@ function comHunterStep(c, P, D0, hpF, retreat, te, lk) {
 }
 function comGrabStep(c, P, hpF, retreat, te, lk) {
     const now = _frameCount;
+    if (coreMode && !c.item && !(playerExposureLevel >= 3 || (te && lk && lk.full) || !!incomingMissile(player, false))) { // 第256弾: コア試作 — 点数で負けている/並んでいる間はコロニーを取りに行く (敵と同じ coreObjective)
+        const g = coreObjective('p', player.x, player.y, player);
+        if (g && !(c.hunt && c.hunt.k !== 'prowl')) { c.hunt = null; c.prowl = null; c.item = { o: g, near: COLONY_HACK_R * 0.6, f: now, core: true }; comThinkEvent('p', '点数: ' + coreObjWhy('p') + ' → ' + (g.owner === 'enemy' ? '相手のコロニーを奪いに行く' : 'コロニーを取りに行く') + ' (' + _dirTxt(player.x, player.y, g.x, g.y) + ')'); }
+    }
     if (!c.item && !skillOn('p', 'gt_grab')) return false; // 第143弾: 目の前の拾い物 (難破船・コンテナ) を見つけて拾うスキル
-    const danger = playerExposureLevel >= 2 || (te && lk && lk.full) || hpF < retreat + 0.1 || !!incomingMissile(player, false) || (c.hunt && c.hunt.ph !== 'lurk');
+    const danger = (c.item && c.item.core ? playerExposureLevel >= 3 : playerExposureLevel >= 2) || (te && lk && lk.full) || hpF < retreat + 0.1 || !!incomingMissile(player, false) || (c.hunt && c.hunt.ph !== 'lurk');
     if (danger) return false;
     if (!c.item) {
         let best = null, bd = 3000;
@@ -21998,7 +22064,7 @@ function comGrabStep(c, P, hpF, retreat, te, lk) {
     }
     const it = c.item, o = it.o;
     if (o._probe) { const f = fieldSignals.find(q => q.sid === o.sid); if (f && inPlayerVision(f.x, f.y)) { it.o = f; } else if (Math.hypot(o.x - player.x, o.y - player.y) < 300) { comThinkEvent('p', '近くの反応を確かめた — 何も無い → 次の行動へ'); c.item = null; return false; } }
-    const gone = o.type === 'derelict' ? !!o.salvaged : o.type === 'colony' ? (o.owner === 'player' && !!o._partP) : o.kind === 'cache' ? !fieldSignals.some(q => q.sid === o.sid && !fcSkipP(q)) : (o.owner === 'player' && !!o._partP);
+    const gone = o.type === 'derelict' ? !!o.salvaged : o.type === 'colony' ? (o.owner === 'player' && (!!o._partP || coreMode)) : o.kind === 'cache' ? !fieldSignals.some(q => q.sid === o.sid && !fcSkipP(q)) : (o.owner === 'player' && !!o._partP);
     if (gone || itemStale(it, player.x, player.y, now)) { comThinkEvent('p', (gone ? '取り終えた' : '時間切れ') + ' → 次の行動へ'); c.item = null; return false; }
     c.mode = 'item'; _comGoTo(it.o, it.near, null); // 拾い物へは航路の保持時間に縛られず向ける (旧: 直前の航路を20秒変えられず、目の前の物から離れていった)
     comThink('p', 'item', '取りに行くと決めた物を先に取る (' + _dirTxt(player.x, player.y, o.x, o.y) + '・' + Math.round(Math.hypot(o.x - player.x, o.y - player.y) / 100) * 100 + 'u)');
@@ -22097,7 +22163,7 @@ function matchRecStart() {
         matchRec.meta = { ver: sc ? (sc.getAttribute('src').split('?v=')[1] || '') : '', at: new Date().toISOString(), mode: gameState.mode, com: !!comDemo, ship: gameState.shipType, enemy: gameState.enemyType,
             pp: comDemo && _com && _com.pp ? Object.assign({}, _com.pp) : null, ep: E0 && E0.personality ? Object.assign({}, E0.personality) : null,
             pPre: _comMatchInfo ? _comMatchInfo.pPre : null, ePre: _comMatchInfo ? _comMatchInfo.ePre : null, theme: mapTheme ? mapTheme.name : '',
-            pEngine: gameState.engineType, eEngine: E0 ? E0.engine : null, pFocus: genFocusKey, seed: (comDemo || window._humanSnap) ? _simSeed : undefined, cfg: comDemo ? window._comCfgSnap : undefined, gs: (comDemo || window._humanSnap) ? window._gsSnap : undefined, human: !comDemo && !!window._humanSnap ? window._humanSnap : undefined, pLoadout: gameState.loadout ? JSON.parse(JSON.stringify(gameState.loadout[gameState.shipType] || {})) : null };
+            pEngine: gameState.engineType, eEngine: E0 ? E0.engine : null, pFocus: genFocusKey, core: coreMode || undefined, seed: (comDemo || window._humanSnap) ? _simSeed : undefined, cfg: comDemo ? window._comCfgSnap : undefined, gs: (comDemo || window._humanSnap) ? window._gsSnap : undefined, human: !comDemo && !!window._humanSnap ? window._humanSnap : undefined, pLoadout: gameState.loadout ? JSON.parse(JSON.stringify(gameState.loadout[gameState.shipType] || {})) : null };
     } catch (err) { matchRec.meta = { err: String(err) }; }
 }
 function matchRecEvent(kind, x, y, text) {
@@ -22161,7 +22227,7 @@ function matchRecTick() {
 // 第83弾: 試合の記録を1つのJSONにまとめる (結果つき)。再生画面の「保存」ボタンと、ヘッドレスの一括実行 (tools/sim_matches.js) が使う
 function matchRecordData() {
     if (!matchRec) return null;
-    const last = matchRec.ev.filter(q => /撃沈|制圧/.test(q.text || ''));
+    const last = matchRec.ev.filter(q => q.kind === 'clear' || /撃沈|制圧/.test(q.text || '')); // 第256弾: コア試作の点数の勝敗も
     const playerDead = !player || player.hp <= 0, e0 = enemies.find(q => q.type !== 'fighter');
     const res = { winner: playerDead ? 'enemy' : (sectorCleared ? 'player' : 'none'), sec: Math.round((matchRec.s.length ? matchRec.s[matchRec.s.length - 1].t : 0) / 60), pHp: player ? +(Math.max(0, player.hp) / player.maxHp).toFixed(3) : 0, eHp: e0 ? +(Math.max(0, e0.hp) / e0.maxHp).toFixed(3) : 0,
         cause: playerHitLog && playerHitLog.length ? playerHitLog[playerHitLog.length - 1] : null, stats: huntStats ? JSON.parse(JSON.stringify(huntStats)) : null, last: last.slice(-3) };
@@ -22562,7 +22628,7 @@ function prpStartHuman(job) {
     document.querySelectorAll('.enemy-select-btn').forEach(b => b.classList.toggle('active', b.dataset.type === H.enemy));
     gameState.mode = H.mode || gameState.mode;
     window.__rpSeed = job.seed; comDemo = false;
-    if (H.cfg) { comCfg = JSON.parse(JSON.stringify(H.cfg)); humanCfgOn = true; window._comCfgSnap = JSON.parse(JSON.stringify(H.cfg)); } // 第161弾: 設定つきの試合の再生
+    if (H.cfg) { comCfg = JSON.parse(JSON.stringify(H.cfg)); humanCfgOn = true; window._comCfgSnap = JSON.parse(JSON.stringify(H.cfg)); coreApplyCfg(); Object.assign(gameState, JSON.parse(JSON.stringify(job.gs))); } // 第161弾: 設定つきの試合の再生 / 第256弾: コア試作の記録もコア試作として動かす
     startHumanMatch(H.ship || gameState.shipType);
     playReplay.live = true;
     toggleThinkLog(true);
@@ -24298,7 +24364,7 @@ function _comPilotStep0() {
     //   取りに行くと決めた物は、取り終えるまで (危険が無い限り) 続ける。危険 = 照射以上を受けた・敵が見えた・耐久が退き際に近い・ミサイルが来る・2分たった
     if (c.item) {
         const it = c.item, o = it.o;
-        const gone = o.type === 'derelict' ? !!o.salvaged : o.type === 'colony' ? (o.owner === 'player' && !!o._partP) : o.kind === 'cache' ? !fieldSignals.some(q => q.sid === o.sid && !fcSkipP(q)) : (o.owner === 'player' && !!o._partP);
+        const gone = o.type === 'derelict' ? !!o.salvaged : o.type === 'colony' ? (o.owner === 'player' && (!!o._partP || coreMode)) : o.kind === 'cache' ? !fieldSignals.some(q => q.sid === o.sid && !fcSkipP(q)) : (o.owner === 'player' && !!o._partP);
         const danger = playerExposureLevel >= 2 || (te && lk && lk.full) || hpF < retreat + 0.1 || !!incomingMissile(player, false);
         if (gone || danger || itemStale(it, player.x, player.y, now)) { comThinkEvent('p', (gone ? '取り終えた' : danger ? '危険 (照射・敵が見えた・ミサイル・耐久) → 取るのを中断' : '時間切れ') + ' → 次の行動へ'); c.item = null; }
         else { c.mode = 'item'; _comGoTo(o, it.near, c); comThink('p', 'item', '取りに行くと決めた物を先に取る (' + _dirTxt(player.x, player.y, o.x, o.y) + '・' + Math.round(Math.hypot(o.x - player.x, o.y - player.y) / 100) * 100 + 'u) — 信号を受信しても取り終えてから'); _comStance(c, P); return; }
@@ -24963,6 +25029,7 @@ function xoEngineAdvice() {
 function xoEvaluate() {
     if (!player) return null;
     if (player.hp <= 0) return { tone: 'bad', text: '艦体崩壊 — 通信途絶' };
+    if (sectorCleared && coreMode) return { tone: 'good', text: (enemies.length ? 'コア試作: 点数で勝利' : 'コア試作: 敵艦を撃沈して勝利') + ' (自' + coreScore.p + ' — 敵' + coreScore.e + ')' }; // 第256弾
     if (sectorCleared) return { tone: 'good', text: '敵艦撃沈 — セクター制圧。帰投して補給・改修へ', act: { label: '帰投', fn: () => openDebrief() } };
 
     // 第34弾: 凪の予兆は最優先 (15秒しかない)
@@ -25634,14 +25701,15 @@ function _stepWorldCore() {
             }
             const sdWin = gameState.mode === 'sd' && allNodesHacked;
             const _cw = coreWinner(); // 第255弾: コア試作 — 点数で勝敗
-            if (_cw === 'e' && !player._defeat) { player._defeat = 'コア試作: 点数で負け (自' + coreScore.p + ' — 敵' + coreScore.e + ')'; player.hp = 0; }
+            if (_cw === 'e' && !player._defeat) { player._defeat = 'コア試作: 点数で負け (自' + coreScore.p + ' — 敵' + coreScore.e + ')'; player.hp = 0; matchRecEvent('clear', player.x, player.y, player._defeat); coreResultShow(false, coreScore.e >= CORE.scoreWin ? '敵の点数が先に' + CORE.scoreWin + 'に届いた' : '時間切れ — 点差で負け'); }
             const coreWin = _cw === 'p';
 
             if (allEnemiesDown || sdWin || coreWin) {
                 sectorCleared = true;
                 if (coreWin && !allEnemiesDown) logMessage('MISSION: コア試作 — 点数で勝利 (自' + coreScore.p + ' — 敵' + coreScore.e + ')', 'system-msg');
+                if (coreMode) coreResultShow(true, allEnemiesDown ? '敵艦を撃沈' : coreScore.p >= CORE.scoreWin ? '点数が' + CORE.scoreWin + 'に到達' : '時間切れ — 点差で勝ち'); // 第256弾
                 try { bgmEnd('victory'); sfx('sys_victory', 1); } catch (e) {}
-                matchRecEvent('clear', player.x, player.y, allEnemiesDown ? 'セクター制圧 (敵艦撃沈)' : 'セクター制圧 (全コロニーをハック)');
+                matchRecEvent('clear', player.x, player.y, allEnemiesDown ? 'セクター制圧 (敵艦撃沈)' : coreWin ? 'コア試作: 点数で勝利 (自' + coreScore.p + ' — 敵' + coreScore.e + ')' : 'セクター制圧 (全コロニーをハック)'); // 第256弾: 点数勝ちの文言
                 // 第23弾: スカーミッシュ — 勝敗が付いたら試合終了。作戦報告を出し、その上に試合の記録を開く (COM対戦も通常も)
                 setTimeout(() => { if (!comDemo && typeof openDebrief === 'function') openDebrief(); openReplay(); }, 3500);
                 const bonus = 100 + gameState.sector * 75 + (sdWin && !allEnemiesDown ? 50 : 0);
@@ -25649,7 +25717,7 @@ function _stepWorldCore() {
                 if (gameState.career) gameState.career.bestSector = Math.max(gameState.career.bestSector || 1, gameState.sector);
                 updateTopUI();
                 saveGame();
-                showSectorClear(bonus);
+                if (!coreMode) showSectorClear(bonus); // 第256弾: コア試作は中央の結果表示だけ
                 if (sdWin && !allEnemiesDown) {
                     logMessage(`MISSION: 全コロニーをハック。S&D目標達成。ボーナス: +${bonus} CR`, 'system-msg');
                 } else {
@@ -26277,7 +26345,7 @@ function openDebrief() {
     if (rep) rep.innerHTML = rows.map(r => `<div><span>${r[0]}</span><b>${r[1]}</b></div>`).join('');
     const sec = document.getElementById('db-sector'); if (sec) sec.textContent = 'SECTOR ' + gameState.sector;
     const lead = document.getElementById('db-lead');
-    if (lead) lead.textContent = (st.dmgTaken || 0) === 0 ? '無傷で敵艦を撃沈 — 完璧な狩りだ' : (st.ambushes ? '先に見つけ、先に撃った — セクター制圧' : '敵艦撃沈 — セクター制圧');
+    if (lead) lead.textContent = coreMode ? 'コア試作 — ' + (enemies.length ? '点数で勝利' : '敵艦を撃沈') + ' (自' + coreScore.p + ' — 敵' + coreScore.e + ')' : (st.dmgTaken || 0) === 0 ? '無傷で敵艦を撃沈 — 完璧な狩りだ' : (st.ambushes ? '先に見つけ、先に撃った — セクター制圧' : '敵艦撃沈 — セクター制圧');
     document.getElementById('debrief-overlay')?.classList.remove('hidden');
     _debriefOpen = true;
     sfxUI('sys_report_open');
