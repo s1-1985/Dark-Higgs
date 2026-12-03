@@ -67,6 +67,58 @@ var humanCfgOn = false; // 第161弾: プレイヤーが操作する試合でも
 // 第187弾: 観戦のみ (COM対戦で艦長の判断=QTEでない時)。QTE (AI操艦) 中は、プレイヤーの操作を受け付ける
 function obsOnly() { return comDemo && !capMode; }
 function cfgMatch() { return (comDemo || humanCfgOn) && comCfg ? comCfg : null; }
+// ═══ 第255弾 (オーナー: 「先に見つけて、こっそり先手を打つ」を確かめる縦切り版): コア試作モード ═══
+//   試合の設定のモード「コア試作」の時だけ有効。全ての変更は coreMode の内側にあり、他のモードは従来と同じ動き。
+//   1対1・攻撃型だけ・実弾とミサイル (魚雷) だけ・部品/ドローン/ハック/輸送船/凪/サージ/遭難信号なし。
+//   ①姿勢の差: 潜航・機関停止の信号を大きく絞り、聴くことは無料 (帯域の漏れなし・演算の電磁波も小さく)
+//   ②目視は相手の光と動きで決まる: 暗く止まっている艦は至近まで見えない (見る側の霧だけで決まらない)
+//   ③先制: 魚雷 (ミサイル) は射程6000u・発射の信号は小さく、奇襲が成立すれば威力×5
+//   ④目的: 中央付近のコロニー3つを占有している間だけ点が入る (1つ1点/秒)。300点か10分で多い方の勝ち・撃沈でも勝ち
+let coreMode = false;
+const CORE = {
+    quietMul: 0.2, computeMul: 0.3, mslLaunchMul: 0.15, ambushMul: 5.0, mslRange: 6000, // quietMul は機関停止・潜伏で漂う時だけ (潜航で動く時は通常の 0.55)
+    propMul: 1.6,                             // 動く艦の推進の信号 (全周・×1.6)。止まって漂えば quietMul で消える
+    seekAt: 1000, seekR: 1800,                // 魚雷の終末シーカー: 狙った点の1000u手前から、1800u以内の艦を捕まえる (通常 650u・900u)
+    visMin: 450, visK: 3200,                 // 相手が見える距離 = visMin + visK×(相手の光+熱の半分) (見る側の霧の届く範囲も超えない)
+    spawnDist: 16000, spawnVar: 3000,         // 開始の距離 (旧 28000〜38000)
+    colonyR: 5000, colonies: 3,               // 中央から5000uの三角に3つ
+    scoreWin: 300, timeLimit: 36000,          // 300点か10分
+    map: { node: 0, cache: 0, derelict: 0, convoy: 0, fluct: 2, wreck: 0, thermal: 3, storm: 2, rock: 4, cloud: 45 },
+    loadout: { w: ['kinetic', 'missile'], ammoK: 2, ammoM: 4, noise: 1, repair: 1, mat: 0 },
+};
+let coreScore = { p: 0, e: 0, f: 0 };
+// 相手の目に見える最大距離 (光と熱が出ているほど遠くから見える)
+function coreVisMax(t) {
+    if (!coreMode || !t) return Infinity;
+    const b = Math.min(1, sigPeak(t, 'optic') + 0.5 * sigPeak(t, 'heat'));
+    return CORE.visMin + CORE.visK * b;
+}
+function coreScoreTick() {
+    if (!coreMode || _frameCount % 60) return;
+    for (const q of structures) if (q.type === 'colony') { if (q.owner === 'player') coreScore.p++; else if (q.owner === 'enemy') coreScore.e++; }
+    coreScore.f = _frameCount;
+    const t = document.getElementById('sd-progress-text');
+    if (t) t.textContent = '点 自' + coreScore.p + ' — 敵' + coreScore.e + ' / ' + CORE.scoreWin + ' (残り' + Math.max(0, Math.ceil((CORE.timeLimit - _frameCount) / 60)) + '秒)';
+    const f = document.getElementById('sd-progress-fill'); if (f) f.style.width = Math.min(100, Math.max(coreScore.p, coreScore.e) / CORE.scoreWin * 100) + '%';
+}
+// 点数の勝敗: 'p' / 'e' / null (同点で時間切れなら決着がつくまで延長)
+function coreWinner() {
+    if (!coreMode) return null;
+    if (coreScore.p >= CORE.scoreWin && coreScore.p > coreScore.e) return 'p';
+    if (coreScore.e >= CORE.scoreWin && coreScore.e > coreScore.p) return 'e';
+    if (_frameCount >= CORE.timeLimit && coreScore.p !== coreScore.e) return coreScore.p > coreScore.e ? 'p' : 'e';
+    return null;
+}
+// 試合の設定から始める時に呼ぶ: モードと艦種・積み込みをコア試作に揃える (戻り値: コアか)
+function coreApplyCfg() {
+    coreMode = !!(comCfg && comCfg.mode === 'core');
+    if (!coreMode) return false;
+    comCfg.ship = comCfg.enemy = 'assault';
+    gameState.mode = 'br';
+    gameState.loadout = Object.assign({}, gameState.loadout, { assault: JSON.parse(JSON.stringify(CORE.loadout)) });
+    document.querySelectorAll('.enemy-select-btn').forEach(b => b.classList.toggle('active', b.dataset.type === 'assault'));
+    return true;
+}
 let comCfg = null;       // { ship, enemy, mode, pp, ep, pPreset, ePreset, higgsView, think } (ロビーの設定画面で決める)
 let _com = null;         // 自機COMの作業メモ (startGame/generateSector でリセット)
 // パッシブ方位ウェッジ: 計測時のワールド位置にアンカーした方位扇形。
@@ -253,15 +305,17 @@ function emitSigs(o) {
         const dd = ENGINE_DIR[o.engine];
         if (dd) { dirB = dd.band; dirV = out[dd.band] * (1 - dd.front); }
     }
+    if (coreMode && o.engineOn) { for (const b of BANDS) out[b] *= CORE.propMul; dirB = null; dirV = 0; } // 第255弾: コア試作 — 動く艦の推進は全周に聞こえる (艦尾だけの扇を外し、強める)
     const al = o.alloc || { sensors: 0.3, ai: 0.5 };
-    out.em += (al.sensors * SIG_COMPUTE.emSensors * mt.s + al.ai * SIG_COMPUTE.emAi * mt.a);
-    out.heat += al.ai * SIG_COMPUTE.heatAi * mt.a;
+    const _cm = coreMode ? CORE.computeMul : 1; // 第255弾: コア試作は演算の信号を小さく (聴くことは無料に近い)
+    out.em += (al.sensors * SIG_COMPUTE.emSensors * mt.s + al.ai * SIG_COMPUTE.emAi * mt.a) * _cm;
+    out.heat += al.ai * SIG_COMPUTE.heatAi * mt.a * _cm;
     if (o.cls === 'stealth') { for (const b of BANDS) out[b] *= STEALTH_PROP_MULT; dirV *= STEALTH_PROP_MULT; }
-    if (o.quiet) { for (const b of BANDS) out[b] *= SILENT_SIG_MULT; dirV *= SILENT_SIG_MULT; } // 潜航・機関停止・潜伏: 推進と演算を絞る (行動で出る信号は減らない)
+    if (o.quiet || (coreMode && o.still)) { const qm = coreMode && o.still ? CORE.quietMul : SILENT_SIG_MULT; for (const b of BANDS) out[b] *= qm; dirV *= qm; } // 第255弾: コア試作で強く絞るのは機関を止めて漂う時だけ (潜航で動けば通常どおり聞こえる) // 潜航・機関停止・潜伏: 推進と演算を絞る (行動で出る信号は減らない)
     const add = (t, k) => { if (!t || !(k > 0)) return; for (const b in t) out[b] += t[b] * k; };
     if (o.ff > 0) {
         if (o.ft === 'kinetic') add({ optic: SIG_ACT.kinFire.optic * pm.opticFire, heat: SIG_ACT.kinFire.heat }, o.ff * mt.w);
-        else if (o.ft === 'missile') add({ heat: SIG_ACT.mslFire.heat * pm.mslLaunchHeat, optic: SIG_ACT.mslFire.optic, em: SIG_ACT.mslFire.em }, o.ff * mt.w);
+        else if (o.ft === 'missile') add({ heat: SIG_ACT.mslFire.heat * pm.mslLaunchHeat, optic: SIG_ACT.mslFire.optic, em: SIG_ACT.mslFire.em }, o.ff * mt.w * (coreMode ? CORE.mslLaunchMul : 1)); // 第255弾: コア試作の魚雷は冷たく撃ち出す
         else if (o.ft === 'beam') add(SIG_ACT.beamFire, o.ff * mt.w);
     }
     if (mt.w > 1) { out.heat += (mt.w - 1) * 0.06; out.em += (mt.w - 1) * 0.06; }
@@ -276,14 +330,14 @@ function emitSigs(o) {
     if (o.repair) add(SIG_ACT.repair, 1);
     if (o.engSwitch) add(SIG_ACT.engSwitch, 1);
     if (o.sysEngine) add(SIG_ACT.sysEngine, 1);
-    if (o.leak) for (const b of BANDS) out[b] += o.leak[b] || 0;
+    if (o.leak && !coreMode) for (const b of BANDS) out[b] += o.leak[b] || 0; // 第255弾: コア試作では聴くことは無料
     // 居る場所: 磁気嵐は電磁波を、熱雲は熱を覆い隠す / デブリ擬態は全部を岩塊に紛れさせる
     out.em *= 1 - (o.storm || 0) * STORM_EM_MASK;
     out.heat *= 1 - (o.thermal || 0) * THERMAL_HEAT_MASK;
     if (dirB === 'heat') dirV *= 1 - (o.thermal || 0) * THERMAL_HEAT_MASK;
     if (o.bottomed) { for (const b of BANDS) out[b] *= BOTTOM_SIG_MULT; dirV *= BOTTOM_SIG_MULT; }
     // 部品 (熱・光・電磁波の倍率と、常に漏れる分)
-    const q = o.quiet ? SILENT_SIG_MULT : 1;
+    const q = (coreMode && o.still) ? CORE.quietMul : o.quiet ? SILENT_SIG_MULT : 1;
     out.heat = out.heat * pm.heat + pm.heatAdd * q;
     out.optic *= pm.optic;
     if (dirB === 'heat') dirV *= pm.heat; else if (dirB === 'optic') dirV *= pm.optic;
@@ -1353,7 +1407,7 @@ function loadGame() {
     }
 }
 function saveGame() {
-    if (comDemo || debugMode) return; // 第51弾: デバッグモード中も保存しない // 第19弾: COM対戦デモは保存しない (戦歴・クレジットに残さない。ロビーへ戻る時に読み直す)
+    if (comDemo || debugMode || coreMode) return; // 第255弾: コア試作は保存しない (積み込みを上書きしない) // 第51弾: デバッグモード中も保存しない // 第19弾: COM対戦デモは保存しない (戦歴・クレジットに残さない。ロビーへ戻る時に読み直す)
     localStorage.setItem('darkEchoSave', JSON.stringify(gameState));
     logMessage('SYSTEM: Game state saved to local storage.', 'system-msg');
 }
@@ -2380,7 +2434,7 @@ function updateVisionLockOn() {
         // 第16弾: 描いているアメーバの縁と同じ形で判定。内側=完全に見える (完全ロック・位置ずれ無し)
         // 第21弾: 縁は視線で決まる (周りの濃い霧の向こうは見えない)。ドローンの目で見えている敵も見える (通信が強い時)
         const _vj = e.type === 'fighter' ? null : shipJamAt(e, player.x, player.y); // 第89弾: 敵のジャミングで至近の探知も縮む (敵が自艦のジャミングを受けるのと同じ)
-        if ((dist <= visionReachAt(Math.atan2(e.y - player.y, e.x - player.x)) * (_vj ? 1 - _vj.deg : 1) && !(lullSheltered(e) && dist > BASE_VISION_RADIUS)) || droneSeesStrong(e)) { // 第34弾: 凪でも隠れ場所の艦は1800uより遠くから見えない
+        if ((dist <= visionReachAt(Math.atan2(e.y - player.y, e.x - player.x)) * (_vj ? 1 - _vj.deg : 1) && dist <= coreVisMax(e) && !(lullSheltered(e) && dist > BASE_VISION_RADIUS)) || droneSeesStrong(e)) { // 第34弾: 凪でも隠れ場所の艦は1800uより遠くから見えない
             e.inVision = true;
             if (!(_sigIdent[enemySid(e)] && _sigIdent[enemySid(e)].sure)) identSure(enemySid(e), true); // 第23弾: 見えた=識別確定
             if (e.type === 'fighter') oppDroneSeenP(e); // 第221弾: 艦載機/ドローンの目視 → 母艦の相手モデルへ
@@ -3755,7 +3809,7 @@ function applyStrikeBonuses(byPlayer, attacker, target, hitAng, wType, fromDrone
     if (byPlayer && target !== player) {
         if (target.detectionState === 'unaware' && _wasUnaware) {
             // 奇襲成功: 大ダメージ + 混乱 (火器管制ダウン・追撃ボーナス窓)
-            mult *= wType === 'beam' ? AMBUSH_PREEMPT_BEAM_MULT : AMBUSH_PREEMPT_MULT;
+            mult *= wType === 'beam' ? AMBUSH_PREEMPT_BEAM_MULT : (coreMode ? CORE.ambushMul : AMBUSH_PREEMPT_MULT);
             preempt = true;
             _hitStop = 8; // ヒットストップ: 決定的瞬間を体感させる (ロジックだけ0.13秒止める)
             target.detectionState = 'alerted';
@@ -3781,7 +3835,7 @@ function applyStrikeBonuses(byPlayer, attacker, target, hitAng, wType, fromDrone
         if (attacker) attacker._armUnseen = false;
         player._alertUntil = _frameCount + ENEMY_ALERT_MEMORY;
         if (unseen && !(target._staggerTimer > 0)) {
-            mult *= wType === 'beam' ? AMBUSH_PREEMPT_BEAM_MULT : AMBUSH_PREEMPT_MULT;
+            mult *= wType === 'beam' ? AMBUSH_PREEMPT_BEAM_MULT : (coreMode ? CORE.ambushMul : AMBUSH_PREEMPT_MULT);
             preempt = true;
             target._staggerTimer = AMBUSH_STAGGER_DUR;
             target._weaponJamTimer = Math.max(target._weaponJamTimer || 0, AMBUSH_WEAPON_JAM);
@@ -3914,11 +3968,11 @@ class Projectile {
             // 終末シーカー (第13弾): 「推定座標」へ撃たれたミサイルは、着弾予定点の手前で周囲の実体を捜索・捕捉する。
             // 自機/敵 対称。推定が良ければ当たり、外れていれば空振る = 解析の質がそのまま命中に効く。
             if (!this._seekDone && (this.target.seek || (!this.isPlayer && this.target !== player))) {
-                if (Math.hypot(this.target.x - this.x, this.target.y - this.y) < 650) {
+                if (Math.hypot(this.target.x - this.x, this.target.y - this.y) < (coreMode ? CORE.seekAt : 650)) { // 第255弾: コア試作の魚雷は手前から捜す
                     this._seekDone = true;
                     if (this.isPlayer && this.mirv) { mirvSplit(this, this.target.x, this.target.y); return; } // 第32弾: 多弾頭
                     if (this.isPlayer) {
-                        let best = null, bd = PM.seeker ? 1300 : 900; // 第32弾: 囮耐性シーカー
+                        let best = null, bd = coreMode ? CORE.seekR : PM.seeker ? 1300 : 900; // 第32弾: 囮耐性シーカー / 第255弾: コア試作の魚雷
                         for (const e of enemies) {
                             if (e.hp <= 0 || e._dying) continue;
                             const d = Math.hypot(e.x - this.x, e.y - this.y);
@@ -3936,7 +3990,7 @@ class Projectile {
                             this.active = false;
                             return;
                         }
-                    } else if (player && player.hp > 0 && Math.hypot(player.x - this.x, player.y - this.y) < (this.seekR || 900)) { // 第33弾: 囮耐性シーカー (第39弾: 自機と同じ 900u/部品で1300u)
+                    } else if (player && player.hp > 0 && Math.hypot(player.x - this.x, player.y - this.y) < (coreMode ? CORE.seekR : (this.seekR || 900))) { // 第33弾: 囮耐性シーカー (第39弾: 自機と同じ 900u/部品で1300u)
                         this.target = player;
                     } else {
                         // 第39弾: 敵のミサイルも推定点に何も居なければ自爆し、撃った側は「そこには居ない」と学ぶ (自艦と同じ)。
@@ -4907,7 +4961,7 @@ class Ship {
                 thrust: boostT > 0 ? 1 : thrustFrac(_spd, gameState.shipType),
                 alloc: { sensors: genAlloc.sensors / 100, ai: genAlloc.ai / 100 },
                 mt: { e: mtOver('engine'), w: mtOver('weapons'), s: mtOver('sensors'), a: mtOver('ai') },
-                quiet: silentRunning || playerCoasting, ff: _ff, ft: this._fireFlashType, launch: _lf,
+                quiet: silentRunning || playerCoasting, still: playerCoasting, ff: _ff, ft: this._fireFlashType, launch: _lf,
                 charge: _chg ? PM.chargeLeak : 0, beamCool: !!this.beamReloading, mslReload: !!this.missileReloading,
                 assemble: cargoAssembling(), comms: !!(_capturing || _resupply || _frameCount < _hackUntil), hackPulse: _frameCount < _hackBurstUntil ? (PM.hackEm || 1) : 0, hackLink: hackSessP ? (PM.hackEm || 1) : 0, repair: (this._kitT || 0) > 0 || repairActive,
                 engSwitch: engineSwitchT > 0, sysEngine: this._sysEngineTimer > 0,
@@ -5337,7 +5391,7 @@ class Ship {
                     if (h) { _hP = h; playerSigDetected = true; detectedSigStrength = h.sig; domSig = h.band; _hBand = h.band; _hNoise = h.noise; _hNb = h.nb; this._heardBand = h.band; this._heardBandF = _frameCount; } // 第41弾: 聞こえた帯域 (帯域の選び方に使う)
                 }
                 // 接近探知 (デブリ擬態中は岩塊に紛れて至近でも掴めない — 至近を通過されてもやり過ごせる)
-                if (!isBottomed && !(lullSheltered(player) && distToPlayer > BASE_VISION_RADIUS) && distToPlayer < Math.max(visClose(this), myDetectRange) && losReach(this.x, this.y, Math.atan2(player.y - this.y, player.x - this.x), Math.max(VIS_CLOSE, myDetectRange)) >= distToPlayer) { // 第22弾: 自機と同じ視線ルール (300u以内は必ず)
+                if (!isBottomed && !(lullSheltered(player) && distToPlayer > BASE_VISION_RADIUS) && distToPlayer <= coreVisMax(player) && distToPlayer < Math.max(visClose(this), myDetectRange) && losReach(this.x, this.y, Math.atan2(player.y - this.y, player.x - this.x), Math.max(VIS_CLOSE, myDetectRange)) >= distToPlayer) { // 第22弾: 自機と同じ視線ルール (300u以内は必ず)
                     this.detectionTimer = Math.min(120, Math.max(this.detectionTimer + 1, 61)); // 第98弾: 見えた瞬間に目視ロック (旧: 1秒間見え続けるまで掴めなかった — 自機は見えたらすぐ撃てる)。見失った後の余韻も2秒までに
                     playerSigDetected = true; _hardDetect = true;
                 } else if (this.type !== 'fighter' && (this._dSeenF || -99) >= _frameCount - 7) { // 第180弾: ドローンの有視界は艦の有視界と同じ (自機の第130弾と同じ)。旧: 点の観測だけで「見えている」にならなかった
@@ -6225,7 +6279,7 @@ class Ship {
                 engine: _isF ? 'thermonuclear' : (this.engine || 'thermonuclear'), engineOn: !_eSw, engSwitch: _eSw,
                 thrust: _thrusting ? (_isF ? Math.min(1, 0.04 + spd / Math.max(0.1, gameSpeedFactor) / ENEMY_FTR_SPEED) : thrustFrac(spd, ENEMY_CLASS[this.type] || 'assault')) : 0,
                 alloc: _isF ? { sensors: 0, ai: 0 } : { sensors: _al.sensors / 100, ai: _al.ai / 100 },
-                quiet: !!this._hiding || !!this._quietRun, ff: _ff, ft: this._fireFlashType, launch: _lf,
+                quiet: !!this._hiding || !!this._quietRun, still: !!this._hiding || this._driftF >= _frameCount - 2, ff: _ff, ft: this._fireFlashType, launch: _lf,
                 charge: this._eCharge > 0 ? _em.chargeLeak : 0, beamCool: this._bReload > 0, mslReload: this._mReload > 0,
                 comms: _frameCount - (this._commsF || -99) < 3 || (this.aiState === 'gathering' && this._capT > 0) || _frameCount < (this._hackUntil || 0), hackPulse: _frameCount < (this._hackBurstUntil || 0) ? (epm(this).hackEm || 1) : 0, hackLink: this._hackSess ? (epm(this).hackEm || 1) : 0,
                 repair: (this._kitT || 0) > 0, sysEngine: this._sysEngineTimer > 0, leak: _lk, assemble: !!this._asm,
@@ -7366,7 +7420,7 @@ function generateSector() {
 
     // 第155弾 (オーナー): マップの設定 (COM対戦の設定画面) どおりに、岩石帯・熱雲・磁気嵐・残骸帯を互いに重ならないように置き、
     //   ヒッグス雲 (濃い) は それらの外側に 面積 cloud% だけ。残りは うっすらした何もない空間。通常の試合は既定値 (MAP_DEF) に 傾向 (mapTheme) の振れを掛ける
-    const MC = Object.assign({}, MAP_DEF, (cfgMatch() && comCfg.map) ? comCfg.map : null), _custom = !!(cfgMatch() && comCfg.map);
+    const MC = Object.assign({}, MAP_DEF, (cfgMatch() && comCfg.map) ? comCfg.map : null, coreMode ? CORE.map : null), _custom = !!(cfgMatch() && comCfg.map) || coreMode; // 第255弾: コア試作の地図
     mapCfg = MC;
     rollMapTheme();
     const _th = _custom ? { t: 1, s: 1, d: 1, c: 1 } : mapTheme;
@@ -7448,7 +7502,7 @@ function generateSector() {
     // 第98弾 (オーナー「自機と敵で条件を分けない」): 開始位置も同じ決め方 — 中心をはさんで反対側に、双方とも同じ関数 (findHidingSpot) で選ぶ。
     //   旧: 自機はマップ中心の固定・敵だけ外周の濃い霧の中 (初期の有視界が自機 約1250u・敵 約800u で、最初のコロニーまでの距離も違った)
     const spawnAngle = Math.random() * Math.PI * 2;
-    const spawnDist  = ENEMY_SPAWN_MIN + Math.random() * ENEMY_SPAWN_VAR;
+    const spawnDist  = coreMode ? CORE.spawnDist + Math.random() * CORE.spawnVar : ENEMY_SPAWN_MIN + Math.random() * ENEMY_SPAWN_VAR; // 第255弾
     const spawnCenterX = MAP_CX + Math.cos(spawnAngle) * spawnDist / 2;
     const spawnCenterY = MAP_CY + Math.sin(spawnAngle) * spawnDist / 2;
     const bossSpawn = findHidingSpot(spawnCenterX, spawnCenterY, 2000);
@@ -7514,6 +7568,14 @@ function generateSector() {
       const _ln = []; for (const t of ['flash', 'noise', 'smoke', 'fsos', 'lure', 'bcn_heat', 'bcn_optic', 'bcn_em', 'bcn_higgs', 'fogspray', 'fogblow', 'fakecache', 'linkcut', 'repair']) if (L[t]) _ln.push(DRONE_SPEC[t].label + L[t]);
       boss._itemText = _ln.join('・') || 'なし';
       comThinkEvent('e', '搭載品 (' + (boss._eLo ? '設定どおり' : '性格に合わせて選んだ') + '): ' + boss._itemText, 'e' + boss.uid); }
+    if (coreMode) { // 第255弾: コア試作 — 敵も自機と同じ積み込み (実弾2枠・魚雷4枠・ノイズ1・リペア1) と同じ武器
+      const L = CORE.loadout;
+      boss._fullK = L.ammoK * AMMO_PER_SLOT.kinetic; boss._fullM = L.ammoM * AMMO_PER_SLOT.missile; boss.ammoK = boss._fullK; boss.ammoM = boss._fullM;
+      boss.itemFlash = 0; boss.itemNoise = L.noise; boss.itemSmoke = 0; boss.itemRepair = L.repair; enemyMat = 0;
+      boss.lureSOS = 0; boss.lureShip = 0; boss.itemSpray = 0; boss.itemBlow = 0; boss.itemFake = 0; boss.itemLinkcut = 0; boss.boardStock = 0; boss.itemGuard = 0;
+      boss.itemBcn = { heat: 0, optic: 0, em: 0, higgs: 0 }; boss._itemText = 'ノイズ1・リペア1';
+      boss.wset = L.w.slice(); boss.droneStock = 0; boss.scoutStock = 0; boss.turretStock = 0;
+    }
     boss.upgSpeed = (ENGINE_TYPES[boss.engine] || ENGINE_TYPES.thermonuclear).speedMult;
     engineSwitchT = 0; engineSwitchTo = null; _engCoast = false; _syncEngineUI();
     // 第20弾: 開戦時の司令部情報は撤去 (オーナー指示「開始と同時に敵の方角が分かるのはいらない」・双方なくす)。
@@ -7521,13 +7583,14 @@ function generateSector() {
     intelBearing = null;
     boss._B.intel = null;
     // S&Dモード: コロニーノードを多く配置 (ハック目標)
-    COLONY_COUNT.br = COLONY_COUNT.sd = Math.max(1, Math.min(12, Math.round(MC.colony)));
+    COLONY_COUNT.br = COLONY_COUNT.sd = Math.max(1, Math.min(12, Math.round(coreMode ? CORE.colonies : MC.colony)));
     const colonyCount = COLONY_COUNT[gameState.mode] || COLONY_COUNT.br; // 第24弾: 3/5 → 8/8 (接触を増やす)
     // 第21弾: ランドマークは半径24500u以内・6方向に順に割り振る・間隔あり (randomLandmarkSpot)。難破船も最初から海図に載る
     const _lmPlaced = [];
     let _so = _sectorOrder();
+    const _coreA0 = coreMode ? Math.random() * Math.PI * 2 : 0;
     for (let i = 0; i < colonyCount; i++) {
-        const lp = randomLandmarkSpot(_lmPlaced, _so[i % 6]);
+        const lp = coreMode ? { x: MAP_CX + Math.cos(_coreA0 + i * Math.PI * 2 / colonyCount) * CORE.colonyR, y: MAP_CY + Math.sin(_coreA0 + i * Math.PI * 2 / colonyCount) * CORE.colonyR } : randomLandmarkSpot(_lmPlaced, _so[i % 6]); // 第255弾: 中央の三角
         const col = new Structure(lp.x, lp.y, 'colony');
         col.discovered = true; // 第15弾: コロニーは海図に載っている既知物 (信号として追跡して確かめる対象ではない)
         structures.push(col);
@@ -7626,6 +7689,9 @@ function startHumanMatch(shipType) {
     withSimRng(() => startGame(shipType));
 }
 function startGame(shipType) {
+    if (!(cfgMatch() && comCfg.mode === 'core')) coreMode = false; // 第255弾: 設定画面のコア試作以外から始まる試合は必ず通常
+    coreScore = { p: 0, e: 0, f: 0 };
+    WEAPON_RANGE.missile = coreMode ? CORE.mslRange : 2200; // 第255弾: 魚雷の射程 (通常は 2200 のまま)
     if (debugMode) toggleDebugMode(false); // 第73弾: 出撃のたびにデバッグ(無敵・凍結)を切る — 前の試合の無敵が次の試合に残っていた
     try { bgmMatchStart(); sfx('sys_battle_start', 0.9); } catch (e) {}
     gameState.shipType = shipType;
@@ -7661,7 +7727,7 @@ function startGame(shipType) {
     const _rgl = document.getElementById('repair-drone-label'); if (_rgl) _rgl.textContent = 'REGEN';
     // S&D進捗バーの表示制御
     const sdBar = document.getElementById('sd-progress-bar');
-    if (sdBar) sdBar.style.display = gameState.mode === 'sd' ? 'block' : 'none';
+    if (sdBar) sdBar.style.display = (gameState.mode === 'sd' || coreMode) ? 'block' : 'none'; // 第255弾: コア試作は点数を出す
     updateTopUI();
     generateSector();
     if (!gameLoopRunning) {
@@ -8618,7 +8684,7 @@ function setEnemyFocus(e, k) {
     if (e.type !== 'fighter') comThinkEvent('e', '航行モード → ' + FOCUS_JP[k], 'e' + e.uid);
 }
 // 自艦が帯域で漏らす量 (2本目以降)
-function sensorLeak(kind) { return sensorsOn[kind] ? SENSOR_LEAK[kind] * PM.leakMul * leakMult(sensorOrder.indexOf(kind), sensorLv[kind]) : 0; } // 第32弾: 多帯域受信機
+function sensorLeak(kind) { return sensorsOn[kind] && !coreMode ? SENSOR_LEAK[kind] * PM.leakMul * leakMult(sensorOrder.indexOf(kind), sensorLv[kind]) : 0; } // 第32弾: 多帯域受信機
 ['heat', 'optic', 'em', 'higgs'].forEach(s => {
     const btn = document.getElementById(`sensor-${s}`);
     if (!btn) return;
@@ -9493,6 +9559,7 @@ function takeLoot(o, src) { // 自機 (人が選んだ時・自機COMが選ん�
     sfxUI('loot_container');
 }
 function offerLoot(src) {
+    if (coreMode) return; // 第255弾
     const A = lootActor('p'), c = lootPick4(A);
     if (comDemo && !(capMode && comCfg && comCfg.draftManual)) { takeLoot(lootChoose(A, c), src); return; } // 第189弾: QTE中もAIが選ぶ (オーナー「基本はAIが勝手に選ぶ」) / 第201弾: 設定で「自分で選ぶ」にした時は下のUIへ
     if (playReplay && playReplay.inp) return;
@@ -9502,12 +9569,14 @@ function offerLoot(src) {
     _openDraftUI();
 }
 function enemyOfferLoot(e, src) {
+    if (coreMode) return;
     if (!e || e.type === 'fighter' || !ENEMY_CLASS[e.type]) return;
     const A = lootActor('e', e), c = lootPick4(A), best = lootChoose(A, c);
     lootTake(A, best);
     comThinkEvent('e', _SRC_JP[src] + 'で積み荷 → 「' + best.label + '」を選んだ (' + c.map(o => o.label).join('/') + 'から)', 'e' + e.uid);
 }
 function offerDraft(src) {
+    if (coreMode) return;
     const c = draftPick3(src);
     if (!c.length) { logMessage('部品: ' + _SRC_JP[src] + ' — 新しい部品は無かった (全部持っている)', 'system-msg'); return; }
     if (comDemo && !(capMode && comCfg && comCfg.draftManual)) { takePart(comPickPart(c)); return; } // 第201弾: 設定で「自分で選ぶ」にした時は下のUIへ
@@ -9680,6 +9749,7 @@ function recomputeEnemyParts(e) {
 }
 function _enemyPersonality(e) { return e.personality || { aggression: 0.5, stealth: 0.3, greed: 0.4, caution: 0.4 }; }
 function enemyOfferDraft(e, src, x, y) {
+    if (coreMode) return;
     if (!e || e.type === 'fighter' || !ENEMY_CLASS[e.type]) return;
     seatSfx('draft_pick', 0.8);
     e.parts = e.parts || []; e.partsSpare = e.partsSpare || [];
@@ -9766,6 +9836,7 @@ function lullShelterSpot(x, y, R) {
     return best;
 }
 function updateLull() {
+    if (coreMode) return; // 第255弾
     if (lullPhase === 'none') {
         if ((lullNext -= gameSpeedFactor) > 0) return;
         if (surgePhase !== 'none') { lullNext = 1200; return; } // サージと重ねない
@@ -9872,6 +9943,7 @@ const CONVOY_MIN = 14400, CONVOY_VAR = 7200, CONVOY_R0 = 18000, CONVOY_OFF = 800
 // 第155弾: 輸送船の出現頻度 (設定の倍率。0=出ない)
 function convoyWait(base) { const f = mapCfg ? mapCfg.convoy : 1; return f > 0 ? base / f : Infinity; }
 function spawnConvoy() {
+    if (coreMode) return;
     const th = Math.random() * Math.PI * 2, off = (Math.random() * 2 - 1) * CONVOY_OFF;
     const ux = Math.cos(th), uy = Math.sin(th), nx = -uy, ny = ux;
     const along = Math.sqrt(Math.max(0, CONVOY_R0 * CONVOY_R0 - off * off));
@@ -10522,6 +10594,7 @@ function hackResist(sh) {
 function hackSessTime(H, R) { return 600 + Math.round(300 * Math.min(1, Math.max(0, (R / H - 0.6) / 1.2))); } // 第193弾: 10〜15秒 (相手の耐性が高いほど長い)
 function _hackSessTimeOld(H, R) { const r = R / H; return Math.max(HACK_SESS_MIN, Math.min(HACK_SESS_MAX, Math.round(HACK_SESS_BASE * r * r))); }
 function fireHackPulse(att, angle, effect) {
+    if (coreMode) return false; // 第255弾: コア試作にハックは無い
     const isP = att === 'p', A = isP ? player : att; if (!A || A.hp <= 0 || A._dying) return false;
     const E = HACK_EFFECTS[effect] || HACK_EFFECTS.halt, H = hackPower(isP ? 'player' : 'enemy', isP ? null : A), range = hackPulseRange(H, A), now = _frameCount;
     if (isP) { _hackPulseCD = HACK_PULSE_CD; _hackBurstUntil = now + HACK_BURST_F; hackSessP = null; } else { att._hackCD = now + HACK_PULSE_CD; att._hackBurstUntil = now + HACK_BURST_F; att._hackSess = null; }
@@ -10640,6 +10713,7 @@ function _hackAim(sa, ox, oy, H) {
 // 敵COMのハック: 推定が十分絞れていて (誤差/距離 ≤ 0.12)・届く距離の内・演算力が十分 (相手の耐性を平均3.0と見て H≥3.0) の時に撃つ。交戦中は火器管制ダウン・それ以外は機関停止 (止めてから忍び寄る)
 // 第111弾 (段3): ハック波を撃つかの判断は自機COMと敵で同じ関数。H≥3.0・方向が絞れている・相手が艦影らしい (信用できる) 時に撃つ。交戦中か2200u未満の距離が分かる時は火器管制ダウン・それ以外は機関停止
 function hackDecide(A) {
+    if (coreMode) return null;
     if (repairProtected(doctrineOf(A.side, A.who), A.engaged || A.incomingMsl || A.exposed)) return null;
     const on = (id) => skillUse(A.side, id);
     // 第142弾: ハックのスキル。侵入できない演算力でも「探り」で位置を暴ける
@@ -12047,7 +12121,16 @@ function addBearingObs(sid, ox, oy, angle, sigma, strength, colorRgb, src) {
     return _addObs(_signalAnalysis[sid], ox, oy, angle, sigma, strength, colorRgb, src);
 }
 // 第39弾: 方位の記録を1本足す (自艦の記録も敵の記録も同じ)
+// 第255弾: コア試作 — 静かに (潜航・機関停止・潜伏) 自分の耳で聴いた方位は誤差が半分 (我慢して聴いた方が精度を得る)。自機も敵も同じ
+function coreQuietSigma(sa, ox, oy, sigma) {
+    if (!coreMode) return sigma;
+    const ob = sa.who || player;
+    if (!ob || Math.hypot(ob.x - ox, ob.y - oy) > 50) return sigma; // 聴音局など自分の耳でない観測はそのまま
+    const quiet = ob === player ? (silentRunning || playerCoasting) : (!!ob._hiding || !!ob._quietRun || ob._driftF >= _frameCount - 2);
+    return quiet ? sigma * 0.5 : sigma;
+}
 function _addObs(sa, ox, oy, angle, sigma, strength, colorRgb, src) {
+    sigma = coreQuietSigma(sa, ox, oy, sigma);
     let lo = null;
     for (let i = sa.obs.length - 1; i >= Math.max(0, sa.obs.length - 4); i--) {
         const o = sa.obs[i];
@@ -12991,7 +13074,9 @@ function fireAtPoint(wx, wy) {
     if (wType === 'missile') {
         if (player.missileReloading) { logMessage('WEP: ミサイル リロード中 (' + Math.ceil(player.missileReloadTimer / 60) + '秒)', 'warning-msg'); return; }
         if (!useMissileAmmo()) return;
-        const mp = new Projectile(player.x, player.y, { x: wx, y: wy, hp: 999, radius: 1 }, true, 'missile', 1.0);
+        // 第255弾 (不具合修正): 座標射撃のミサイルにも終末シーカーを付ける (seek)。旧: 目標に seek が無く、推定点へ飛んで消えるだけで
+        //   誤差100uでも当たらなかった。敵のミサイルは推定点へ撃つと必ずシーカーが働く (Projectile.update) — 自機側だけの非対称だった
+        const mp = new Projectile(player.x, player.y, { x: wx, y: wy, hp: 999, radius: 1, seek: true }, true, 'missile', 1.0);
         mp.ox = player.x; mp.oy = player.y;
         _armMirv(mp); // 第32弾
         projectiles.push(mp);
@@ -19089,6 +19174,7 @@ function formatHuntReport() {
 // 同じ海域へ引き寄せる。先に着くか、着く敵を待ち伏せるか — 「場所を知っている」こと自体が武器になる。
 function updateDistressBeacon() {
     if (!player || player.hp <= 0) return;
+    if (coreMode) return; // 第255弾: コア試作に遭難信号は無い
     if (!distressBeacon) {
         distressNextTimer -= gameSpeedFactor;
         if (distressNextTimer <= 0) {
@@ -19419,7 +19505,7 @@ function updateHuntTension() {
         }
     } else nearMissActive = false;
     // ── ヒッグスサージ: 予兆8s → 本体12s(全探知縮退・ウェイク増幅) → クリアリング6s(高感度) ──
-    if (surgePhase === 'none') {
+    if (surgePhase === 'none' && !coreMode) { // 第255弾
         surgeNextTimer -= gameSpeedFactor;
         if (surgeNextTimer <= 0) {
             surgePhase = 'warn'; surgePhaseTimer = SURGE_WARN_DUR;
@@ -24619,9 +24705,11 @@ function _renderComCfg() {
     if (o) o.innerHTML = '<span class="com-opt-lbl">ルール</span>'
         + '<button class="com-chip' + (c.mode === 'br' ? ' on' : '') + '" data-act="mode" data-v="br">バトルロワイアル</button>'
         + '<button class="com-chip' + (c.mode === 'sd' ? ' on' : '') + '" data-act="mode" data-v="sd">サーチ&amp;デストロイ</button>'
+        + '<button class="com-chip' + (c.mode === 'core' ? ' on' : '') + '" data-act="mode" data-v="core">コア試作</button>' // 第255弾
+        + (c.mode === 'core' ? '<span class="com-opt-lbl" style="color:#ffd27a">コア試作: 攻撃型同士・実弾と魚雷だけ。中央のコロニー3つで点を稼ぐ (艦種・積み込み・部品・ドローン・ハックは使わない)</span>' : '')
         + (c.pCtl === 'com' && !c.cap ? '<span class="com-opt-lbl">ヒッグス表示</span><button class="com-chip' + (c.higgsView ? ' on' : '') + '" data-act="higgs">' + (c.higgsView ? 'ON' : 'OFF (全艦が見える)') + '</button>'
         + '<span class="com-opt-lbl">思考ログ</span><button class="com-chip' + (c.think ? ' on' : '') + '" data-act="think">' + (c.think ? 'ON' : 'OFF') + '</button>' : '');
-    { const hm = c.pCtl !== 'com', ml = c.mode === 'sd' ? 'サーチ&デストロイ' : 'バトルロワイアル';
+    { const hm = c.pCtl !== 'com', ml = c.mode === 'sd' ? 'サーチ&デストロイ' : c.mode === 'core' ? 'コア試作' : 'バトルロワイアル';
       const t1 = document.getElementById('com-title'), t2 = document.getElementById('com-lead'), bs = document.getElementById('com-start');
       if (t1) t1.textContent = '試合の設定 — ' + ml;
       if (t2 && c.cap) t2.innerHTML = '<b>AI操艦</b>: 自機はAIが操る。あなたは艦長として、<b>結果に効く場面だけ</b> (撃つか絞るか・ミサイルへの対処・退くか踏みとどまるか) で選ぶ。選んでいる間は超スローになり、7秒でAIの推奨が実行される。<b>移動・射撃・ソナー・搭載品などは自分でも操作できる</b> (移動を命じると、到着か30秒までAIは航路を引かない。画面上部の「手動操艦」をタップでAIに任せる)。「自機AI」の性格がAIの推奨の癖になる (攻撃的なAIは撃て、慎重なAIは退け)。';
@@ -24716,7 +24804,7 @@ function startHumanFromCfg() {
     if (comCfg.lo && comCfg.lo.p && comCfg.lo.p[sh]) gameState.loadout = Object.assign({}, gameState.loadout, { [sh]: Object.assign({}, comCfg.lo.p[sh]) });
     else if (comCfg.rndAll && comCfg.rndAll.p) gameState.loadout = Object.assign({}, gameState.loadout, { [sh]: comLoadout('p', sh) }); // 全部ランダム: 積み込みも無作為
     window._comCfgSnap = JSON.parse(JSON.stringify(comCfg));
-    startHumanMatch(sh);
+    startHumanMatch(coreApplyCfg() ? 'assault' : sh); // 第255弾: コア試作は攻撃型・専用の積み込み
 }
 function startComDemo() {
     humanCfgOn = false;
@@ -24734,6 +24822,7 @@ function startComDemo() {
     if (comCfg.lo && comCfg.lo.p && comCfg.lo.p[comCfg.ship]) gameState.loadout = Object.assign({}, gameState.loadout, { [comCfg.ship]: Object.assign({}, comCfg.lo.p[comCfg.ship]) });
     else { const _lp = comLoadout('p', comCfg.ship); gameState.loadout = Object.assign({}, gameState.loadout, { [comCfg.ship]: _lp }); } // 偽コンテナ: 隠密/貪欲な自機COMは既定の積み込みに1個足す
     toggleThinkLog(capMode ? false : comCfg.think); // AI操艦では思考ログを出さない (敵の思考が見えてしまう)
+    coreApplyCfg(); // 第255弾: コア試作 (攻撃型・専用の積み込み・モードは br として動かす)
     window._comCfgSnap = JSON.parse(JSON.stringify(comCfg)); window._gsSnap = JSON.parse(JSON.stringify(gameState)); // プレイ画面のリプレイ: 同じ設定で同じ試合を作り直す
     _frameCount = 0; _simSeed = (window.__rpSeed !== undefined ? window.__rpSeed : (_nativeRandom() * 4294967296)) >>> 0; _simRng = _mulberry(_simSeed); // 試合の種 (記録に残す → 同じ試合を再生できる)
     _gen++; _useCache.p = {}; _useCache.e = {};
@@ -25533,6 +25622,7 @@ function _stepWorldCore() {
         }
 
         // Sector Clear detection
+        if (!sectorCleared && player && player.hp > 0) coreScoreTick(); // 第255弾: コア試作の点数
         if (!sectorCleared && player && player.hp > 0) {
             // 勝利条件チェック
             const allEnemiesDown = enemies.length === 0;
@@ -25543,9 +25633,13 @@ function _stepWorldCore() {
                 player._defeat = 'サーチ&デストロイ: 全コロニーを敵に占有された'; player.hp = 0;
             }
             const sdWin = gameState.mode === 'sd' && allNodesHacked;
+            const _cw = coreWinner(); // 第255弾: コア試作 — 点数で勝敗
+            if (_cw === 'e' && !player._defeat) { player._defeat = 'コア試作: 点数で負け (自' + coreScore.p + ' — 敵' + coreScore.e + ')'; player.hp = 0; }
+            const coreWin = _cw === 'p';
 
-            if (allEnemiesDown || sdWin) {
+            if (allEnemiesDown || sdWin || coreWin) {
                 sectorCleared = true;
+                if (coreWin && !allEnemiesDown) logMessage('MISSION: コア試作 — 点数で勝利 (自' + coreScore.p + ' — 敵' + coreScore.e + ')', 'system-msg');
                 try { bgmEnd('victory'); sfx('sys_victory', 1); } catch (e) {}
                 matchRecEvent('clear', player.x, player.y, allEnemiesDown ? 'セクター制圧 (敵艦撃沈)' : 'セクター制圧 (全コロニーをハック)');
                 // 第23弾: スカーミッシュ — 勝敗が付いたら試合終了。作戦報告を出し、その上に試合の記録を開く (COM対戦も通常も)

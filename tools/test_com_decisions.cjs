@@ -27,6 +27,7 @@ const t = new Function(`
     const comDoctrine = () => ({partHunt: false, partRange: 9000});
     const comEarlyGather = () => false, capSeeking = () => captainSearching, capWants = () => false;
     const SUPPLY_RENEW = 18000, REWARD_VALUE_MAX = 0.75;
+    const coreMode = false; // 第255弾: コア試作のフラグ (このテストは通常の試合)
     const structures = [], resourceNodes = [];
     const persOfSide = () => ({}), persAx = () => 0.4;
     ${fragment('function doctrineOf(side, who)', '// ═══ 第232弾')}
