@@ -114,7 +114,7 @@ function coreWinner() {
 // 第256弾: 点数を画面上部に大きく (占有数＝毎秒の点・残り時間・勝ちまでの点)
 function _coreEl(id, cls, html) {
     let el = document.getElementById(id);
-    if (!el) { el = document.createElement('div'); el.id = id; el.className = cls; (document.getElementById('game-container') || document.body).appendChild(el); }
+    if (!el) { el = document.createElement('div'); el.id = id; el.className = cls; (document.getElementById('ui-layer') || document.body).appendChild(el); } // Codex指摘: UI層の重なり順の中に置く (記録画面・終了画面より下)
     if (html !== undefined) el.innerHTML = html;
     return el;
 }
@@ -25701,13 +25701,13 @@ function _stepWorldCore() {
             }
             const sdWin = gameState.mode === 'sd' && allNodesHacked;
             const _cw = coreWinner(); // 第255弾: コア試作 — 点数で勝敗
-            if (_cw === 'e' && !player._defeat) { player._defeat = 'コア試作: 点数で負け (自' + coreScore.p + ' — 敵' + coreScore.e + ')'; player.hp = 0; matchRecEvent('clear', player.x, player.y, player._defeat); coreResultShow(false, '敵の点数が先に届いた'); }
+            if (_cw === 'e' && !player._defeat) { player._defeat = 'コア試作: 点数で負け (自' + coreScore.p + ' — 敵' + coreScore.e + ')'; player.hp = 0; matchRecEvent('clear', player.x, player.y, player._defeat); coreResultShow(false, coreScore.e >= CORE.scoreWin ? '敵の点数が先に' + CORE.scoreWin + 'に届いた' : '時間切れ — 点差で負け'); }
             const coreWin = _cw === 'p';
 
             if (allEnemiesDown || sdWin || coreWin) {
                 sectorCleared = true;
                 if (coreWin && !allEnemiesDown) logMessage('MISSION: コア試作 — 点数で勝利 (自' + coreScore.p + ' — 敵' + coreScore.e + ')', 'system-msg');
-                if (coreMode) coreResultShow(true, allEnemiesDown ? '敵艦を撃沈' : '点数が' + CORE.scoreWin + 'に到達' + (_frameCount >= CORE.timeLimit ? ' (時間切れ・点差)' : '')); // 第256弾
+                if (coreMode) coreResultShow(true, allEnemiesDown ? '敵艦を撃沈' : coreScore.p >= CORE.scoreWin ? '点数が' + CORE.scoreWin + 'に到達' : '時間切れ — 点差で勝ち'); // 第256弾
                 try { bgmEnd('victory'); sfx('sys_victory', 1); } catch (e) {}
                 matchRecEvent('clear', player.x, player.y, allEnemiesDown ? 'セクター制圧 (敵艦撃沈)' : coreWin ? 'コア試作: 点数で勝利 (自' + coreScore.p + ' — 敵' + coreScore.e + ')' : 'セクター制圧 (全コロニーをハック)'); // 第256弾: 点数勝ちの文言
                 // 第23弾: スカーミッシュ — 勝敗が付いたら試合終了。作戦報告を出し、その上に試合の記録を開く (COM対戦も通常も)
