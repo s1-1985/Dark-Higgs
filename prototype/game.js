@@ -382,6 +382,34 @@ function searchMark(who, x, y, R, neg) {
         for (let i = 0; i < SEARCH_N; i++) { const cx = _scell(i), dx = cx - x, dy = cy - y; if (dx * dx + dy * dy < r2) m[j * SEARCH_N + i] = _frameCount; } }
 }
 // まだ聴いていない (か、聴いてから時間がたった) マスのうち、近くて・マップの内側寄りの所
+// ═══ 第254弾 (木の構造・年輪×根っこ): 相手の居場所の事前の見込み foePrior ═══
+//   計測 (a254/base・6性格×3艦種×20分): 18試合中14試合で一度も目視接触せず、両艦の距離の中央値は25〜34km のまま。
+//   探索の行き先 searchNext は「近くて最近聴いていないマス」を選ぶだけで、相手がどこにいそうかの見込みを持たず、
+//   双方が自分の開始位置の周りを掃き続けていた。人なら「相手は中心の向こうから来た」と考える。
+//   起点は根っこ THEORY.win.spawn の公開ルール (中心を挟んで反対側) で、自分の開始位置を中心で折り返した点。
+//   時間とともに相手も動くので、見込みの中心は中央へ寄り (収集期の終わりで中央まで6割)、広がりは巡航ほどの速さで増える。
+//   真値は読まない (読むのは自分の開始位置・経過時間・公開ルールだけ)。自機COMも敵も同じ関数。
+//   既に聴いたマスは searchNext 側の age で外れるので、見込みの中で聴き終えた所は自然に後回しになる。
+function foePrior(who, now = _frameCount) {
+    const s0 = who && who._spawn0;
+    if (!s0 || THEORY.win.spawn.rule !== 'mirror') return null;
+    const mx = 2 * MAP_CX - s0.x, my = 2 * MAP_CY - s0.y;
+    const k = Math.min(0.6, 0.6 * now / THEORY.time.gatherUntil);
+    const r = Math.min(MAP_RADIUS, THEORY.win.spawn.jitter + THEORY.win.spawn.varDist / 2 + 0.5 * now); // 0.5u/f ≈ 30u/s (攻撃型の巡航の目安)
+    return { x: mx + (MAP_CX - mx) * k, y: my + (MAP_CY - my) * k, r };
+}
+// 見込みの効き: 性格 (枝) で強さが変わる。攻撃的は相手を探しに行き、慎重は自分の周りを固める (0.4〜2.0)
+function foePriorGain(who) {
+    const P = who === player ? (_com && _com.pp) || null : who && who.personality;
+    if (!P) return 1.2;
+    return Math.max(0.4, Math.min(2, 1.0 + 1.0 * (P.aggression ?? 0.5) - 0.4 * (P.caution ?? 0.4) - 0.3 * ((P.patience ?? 0.4) - 0.4)));
+}
+// 拠点の候補に掛ける見込みの倍率 (1〜1+K)。索敵行の見張り先・待ち伏せの場所選びで「相手が来そうな所」を重く見る
+function foePriorSiteMul(who, qx, qy, K) {
+    const FP = foePrior(who);
+    if (!FP) return 1;
+    return 1 + K * Math.exp(-((qx - FP.x) ** 2 + (qy - FP.y) ** 2) / (FP.r * FP.r));
+}
 function searchNext(who, x, y, excluded = null) {
     const m = searchMem(who), nm = searchNegMem(who); // 第222弾: 不在レイヤーも読む
     // 第62弾 (オーナー「COMが同じ所をぐるぐる回る」): 一度選んだ行き先は、着く(＝聴いた)か90秒たつまで変えない。
@@ -392,6 +420,7 @@ function searchNext(who, x, y, excluded = null) {
         if (Math.min(SEARCH_FORGET, _frameCount - m[gj * SEARCH_N + gi]) >= SEARCH_FORGET * 0.5 && Math.hypot(sg.x - x, sg.y - y) >= SEARCH_CELL) return { x: sg.x, y: sg.y };
     }
     let best = null, bv = -Infinity;
+    const FP = foePrior(who), fpK = FP ? foePriorGain(who) : 0; // 第254弾
     for (let j = 0; j < SEARCH_N; j++) for (let i = 0; i < SEARCH_N; i++) {
         const cx = _scell(i), cy = _scell(j), dc = Math.hypot(cx - MAP_CX, cy - MAP_CY);
         if (dc > MAP_RADIUS - 4000 || (excluded && Math.hypot(cx - excluded.x, cy - excluded.y) < SEARCH_CELL)) continue;
@@ -406,7 +435,8 @@ function searchNext(who, x, y, excluded = null) {
         const dirB = who._sDir === undefined ? 0 : 0.35 * Math.max(0, Math.cos(Math.atan2(cy - y, cx - x) - who._sDir)); // 今までの向きの先を少し優先 (掃き出しが行ったり来たりしない)
         const negA = _frameCount - nm[j * SEARCH_N + i]; // 第222弾 (指示書D 段5): 不在レイヤーの本接続 — 有視界で「居なかった」が新しいマスは行き先として後回しにする (最大−0.5の減点のみで、除外はしない)
         const negP = negA < SEARCH_FORGET ? 0.5 * (1 - negA / SEARCH_FORGET) : 0;
-        const v = age / SEARCH_FORGET * 2 - d / 12000 - dc / 30000 + lm + dirB - negP + Math.random() * 0.15;
+        const pri = FP ? fpK * Math.exp(-((cx - FP.x) ** 2 + (cy - FP.y) ** 2) / (FP.r * FP.r)) : 0; // 第254弾: 相手のいそうな所
+        const v = age / SEARCH_FORGET * 2 - d / 12000 - dc / 30000 + lm + dirB - negP + pri + Math.random() * 0.15;
         if (v > bv) { bv = v; best = { x: cx, y: cy }; }
     }
     if (best) { who._sGoal = { x: best.x, y: best.y, f: _frameCount }; who._sDir = Math.atan2(best.y - y, best.x - x); }
@@ -7423,9 +7453,11 @@ function generateSector() {
     const spawnCenterY = MAP_CY + Math.sin(spawnAngle) * spawnDist / 2;
     const bossSpawn = findHidingSpot(spawnCenterX, spawnCenterY, 2000);
     { const ps = findHidingSpot(MAP_CX - Math.cos(spawnAngle) * spawnDist / 2, MAP_CY - Math.sin(spawnAngle) * spawnDist / 2, 2000); player.x = ps.x; player.y = ps.y; player.targetX = ps.x; player.targetY = ps.y; }
+    player._spawn0 = { x: player.x, y: player.y }; // 第254弾: 自分の開始位置 (相手の居場所の事前の見込みの起点)
     // 敵艦種: ロビー選択(assault/stealth/carrier)→内部型にマップ
     const _enemyTypeMap = { assault: 'destroyer', stealth: 'corvette', carrier: 'carrier' };
     const boss = new Ship(bossSpawn.x, bossSpawn.y, false, _enemyTypeMap[gameState.enemyType] || 'destroyer');
+    boss._spawn0 = { x: boss.x, y: boss.y }; // 第254弾
     // セクターが深いほど高HP・高速化。艦種ラベル(攻撃型=高耐久 / 潜航型=脆い / 空母型=中)とHPを整合(2026-06-23)
     // 第20弾: 敵の耐久は自機の同じ艦種とそろえる (攻撃型3500/潜航型700/空母型2500)。セクターごとに+10% (オーナー合意)
     const _bossHp = { destroyer: 3500, corvette: 700, carrier: 2500 };
@@ -16147,7 +16179,7 @@ const PRINCIPLES = [
         const S = c.S; let str, why;
         if (S.seen) { str = 0.12; why = '相手は目視内 — 決戦の材料は足りている'; }
         else if (S.est) { str = S.estRatio <= 0.35 ? 0.38 : 0.68; why = '推定はあるが精度は ' + (S.estRatio <= 0.35 ? 'まずまず' : 'まだ粗い') + ' (誤差比 ' + Math.round(Math.min(9, S.estRatio) * 100) / 100 + ')'; }
-        else { str = 0.95; why = '相手の推定が無い — 決戦の材料が無い'; }
+        else { str = 0.95; why = '相手の推定が無い — 決戦の材料が無い'; const FP = foePrior(c.who, c.now); if (FP) why += '・見込みは ' + _dirTxt(c.who.x, c.who.y, FP.x, FP.y) + ' (開始位置の規則から・±' + Math.round(FP.r / 1000) + 'k)'; } // 第254弾
         if (!S.oppCls) str = Math.min(1, str + 0.08); // 艦種の仮説すら無い間は情報をさらに求める
         const B = c.baseOpp;
         // 情報不足の強さは変えない。聴音網を広げられる静穏な序盤だけ、取得の道を明示する。
@@ -17031,7 +17063,7 @@ window.__trunkDbg = function () {
         return { operation, operationReport: h._operationReport || null, operationHistory: h._operationHistory?.slice() || [], emotion: ship ? reactionRead(ship) : null, outlook: O ? { stance: O.stance, score: O.score, phase: O.phase, sw: O.sw, why: O.why } : null,
             prin, prinTop: R ? R.top : null,
             doc: D && D.id ? { id: D.id, score: D.score, sw: D.sw, prin: D.prin, why: D.why, all: D.all, envCover: D.envCover, envMul: D.envMul, hullRecovery: D.hullRecovery || null } : null,
-            env: h._env || null, reward: h._reward || null, leafRing: leafRingRead(h) }; // 第232弾: 風の受け口と不足の記録も採取できるように
+            env: h._env || null, reward: h._reward || null, leafRing: leafRingRead(h), foePrior: ship ? foePrior(ship) : null }; // 第232弾: 風の受け口と不足の記録も採取できるように
     };
     const out = { p: _com ? one(_com) : null, e: [] };
     for (const e of enemies) if (e.type !== 'fighter') out.e.push(Object.assign({ uid: e.uid }, one(e) || {}));
@@ -19434,6 +19466,10 @@ const THEORY = {
         coloniesPerMatch: COLONY_COUNT, // モードごとのコロニー数 { br: 5, sd: 5 }
         nodeScr: NODE_SCR,              // ノード制圧のスコア 150 SCR
         coloniesOwned,                  // 占有コロニー数を数える既存関数への参照
+        // 第254弾: 開始位置の規則 (公開ルール・双方が知っている)。自機と敵は中心を挟んで反対側に置かれる
+        //   (generateSector・第98弾)。相手の位置の真値ではなく「どこから始めたか」の規則なので、相手の居場所の
+        //   事前の見込み (年輪の foePrior) の起点に使ってよい。距離は ENEMY_SPAWN_MIN〜+VAR・隠れ場所の揺れは2000u。
+        spawn: { rule: 'mirror', minDist: ENEMY_SPAWN_MIN, varDist: ENEMY_SPAWN_VAR, jitter: 2000 },
     },
     // ── 感知の理論: 聴くのは4帯域。同調した帯域の方位記録が溜まると最小二乗で位置が締まる。
     //    聴音局 (制圧ノード/コロニー/哨戒機) が観測点を増やす。撃てば・動けば自分の信号も出る。
@@ -20473,14 +20509,15 @@ function prowlPickGoal(A) {
     for (const q of structures) if ((q.type === 'colony' && q.owner !== A.mine) || (q.type === 'derelict' && !q.salvaged)) sites.push({ o: q, lbl: q.type === 'colony' ? 'コロニー' : '難破船', w: q.type === 'colony' ? 1.4 : 1 });
     for (const n of resourceNodes) if (n.owner !== A.mine) sites.push({ o: n, lbl: 'ノード', w: 0.7 });
     const lm = A.lm && [A.lm.x, A.lm.y, A.lm.vx, A.lm.vy].every(Number.isFinite) ? A.lm : null; // 先読み: 最後に聞いた相手の針路の先にある拠点を重く見る
-    const ahead = (q) => { if (!lm) return 1; const hd = Math.atan2(lm.vy, lm.vx), a = Math.atan2(q.y - lm.y, q.x - lm.x), dq = Math.hypot(q.x - lm.x, q.y - lm.y); return Math.cos(_angDiff(a, hd)) > 0.6 && dq < 20000 ? 3.5 : 0.6; };
+    const fpK = lm ? 0 : 1.5 * foePriorGain(A.who); // 第254弾: 最後に聞いた針路が無い間は、開始位置の規則からの見込みで拠点を重く見る
+    const ahead = (q) => { if (!lm) return foePriorSiteMul(A.who, q.x, q.y, fpK); const hd = Math.atan2(lm.vy, lm.vx), a = Math.atan2(q.y - lm.y, q.x - lm.x), dq = Math.hypot(q.x - lm.x, q.y - lm.y); return Math.cos(_angDiff(a, hd)) > 0.6 && dq < 20000 ? 3.5 : 0.6; };
     const sc = sites.filter(t => now - (vis[t.o.x + ',' + t.o.y] || -1e9) > 60 * 360).map(t => ({ t, v: t.w * ahead(t.o) * (0.5 + Math.random()) / (1 + Math.hypot(t.o.x - A.x, t.o.y - A.y) / 9000) })).sort((a, b) => b.v - a.v);
     let goal = null;
     if (sc.length && Math.random() < 0.75) {
         const t = sc[0].t, q = t.o, a0 = Math.atan2(A.y - q.y, A.x - q.x) + (Math.random() - 0.5) * 2, takeIt = q.type === 'colony' || !q.type, off = takeIt ? 220 : 1300 + Math.random() * 600; // コロニー・ノードの見張りは占有できる距離で
         vis[q.x + ',' + q.y] = now;
         const cv = takeIt ? null : findCoverSpot(q.x + Math.cos(a0) * off, q.y + Math.sin(a0) * off, 1200);
-        goal = { nodeObj: !q.type ? q : null, x: cv ? cv.x : q.x + Math.cos(a0) * off, y: cv ? cv.y : q.y + Math.sin(a0) * off, lbl: (lm && ahead(q) > 1 ? '相手の向かう先らしい' : '') + t.lbl + 'の脇の' + (cv ? (cv.kind === 'fog' ? '霧' : '岩石帯') : '暗がり'), site: { x: q.x, y: q.y }, lblS: t.lbl };
+        goal = { nodeObj: !q.type ? q : null, x: cv ? cv.x : q.x + Math.cos(a0) * off, y: cv ? cv.y : q.y + Math.sin(a0) * off, lbl: (lm && ahead(q) > 1 ? '相手の向かう先らしい' : !lm && ahead(q) > 1.75 ? '相手の来そうな' : '') + t.lbl + 'の脇の' + (cv ? (cv.kind === 'fog' ? '霧' : '岩石帯') : '暗がり'), site: { x: q.x, y: q.y }, lblS: t.lbl };
     }
     if (!goal) { const g = searchNext(A.who, A.x, A.y); if (g) goal = { x: g.x, y: g.y, lbl: 'まだ聴いていない海域' }; }
     return goal;
@@ -23062,13 +23099,15 @@ function comPickStrat(c, P, x, hpF) { return stratPick(P, Object.assign({}, x, {
 // 拠点の候補: 相手が取りに来そうな所 (自分のでないコロニー・見つけた難破船・自分のでないノード) — 自機COMも敵も同じ関数 (side 'p'|'e')
 function stratPickSite(side, x, y, vis, awayFrom) {
     const me = side === 'p' ? 'player' : 'enemy', out = [];
+    let _spWho = side === 'p' ? player : null; // 第254弾: 見込みの持ち主 (敵は x,y に居る艦)
+    if (!_spWho) { let bd = 1e9; for (const e of enemies) if (e.type !== 'fighter') { const d = Math.hypot(e.x - x, e.y - y); if (d < bd) { bd = d; _spWho = e; } } }
     for (const s of structures) {
         if (s.type === 'colony' && s.owner !== me) out.push({ x: s.x, y: s.y, lbl: (side === 'p' ? s._pObs === 'enemy' : s.owner === 'player') ? '相手のコロニー' : 'コロニー', w: 1.2 });
         else if (s.type === 'derelict' && !s.salvaged && (side === 'p' ? s.discovered : (s.discovered || s._discE))) out.push({ x: s.x, y: s.y, lbl: '難破船', w: 1 });
     }
     for (const n of resourceNodes) if (n.owner !== me) out.push({ x: n.x, y: n.y, lbl: 'ノード', w: 0.8 });
     const cand = out.map(o => ({ o, d: Math.hypot(o.x - x, o.y - y) })).filter(o => o.d > 1500 && o.d < 15000 && (!awayFrom || Math.hypot(o.o.x - awayFrom.x, o.o.y - awayFrom.y) >= 2000))
-        .map(o => ({ o, k: o.o.w * (0.5 + Math.random()) / (1 + o.d / 9000) * (_frameCount - (vis[Math.round(o.o.x) + ',' + Math.round(o.o.y)] || -1e9) < 21600 ? 0.25 : 1) }))
+        .map(o => ({ o, k: o.o.w * foePriorSiteMul(_spWho, o.o.x, o.o.y, 1.5) * (0.5 + Math.random()) / (1 + o.d / 9000) * (_frameCount - (vis[Math.round(o.o.x) + ',' + Math.round(o.o.y)] || -1e9) < 21600 ? 0.25 : 1) }))
         .sort((a, b) => b.k - a.k);
     if (!cand.length) return null;
     const best = cand[0].o.o; vis[Math.round(best.x) + ',' + Math.round(best.y)] = _frameCount; return best;
