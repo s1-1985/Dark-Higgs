@@ -39,35 +39,53 @@ const cases = []; for (const [a, b] of pairs) for (const sd of SEEDS) cases.push
             Object.assign(comCfg, { ship: 'assault', enemy: 'assault', mode: 'core', pPreset: pP, ePreset: eP, pp: { ...COM_PRESETS[pP].p }, ep: { ...COM_PRESETS[eP].p }, pCtl: 'com', higgsView: true, think: false, cap: false, lo: null });
             window.__R(); window.__rpSeed = seed; gameLoopRunning = true; startComDemo();
             const E0 = () => enemies.find(e => e.type !== 'fighter');
+            // 「聞いている」= 直近10秒に相手の方位の記録がある (自機も敵も同じ記録 _addObs の形で比べる)
+            const recentObs = sa => { if (!sa || !sa.obs || !sa.obs.length) return false; let m = -1e9; for (const o of sa.obs) m = Math.max(m, o.f || 0); return m >= _frameCount - 600; };
+            const anyObs = sa => !!(sa && sa.obs && sa.obs.length);
+            const pSa = E => _signalAnalysis[enemySid(E)], eSa = E => E._sa;
             const T = { hearP: null, hearE: null, seeP: null, seeE: null, seePd: null, seeEd: null, fire: null, firstDmg: null };
-            let ph = player.hp, eh = E0().hp, nFire = 0; const dist = [], bright = { mv: [], st: [] };
-            const heard = (E, side) => side === 'p' ? !!(_signalAnalysis[enemySid(E)] && _signalAnalysis[enemySid(E)].obs.length) : !!(E._B.est && !E._B.guess);
+            const amb = { p: 0, e: 0 }; let sunk = null;
+            // 撃った瞬間・当たった瞬間の状態を、出来事を記録する所で取る (次の計測までに発射の閃光などで変わる前)
+            const _mre = matchRecEvent;
+            window.matchRecEvent = function (kind, x, y, text) {
+                try {
+                    const E = E0();
+                    if (E && player) {
+                        const D = Math.round(Math.hypot(E.x - player.x, E.y - player.y));
+                        if (T.fire == null && (kind === 'fireP' || kind === 'fireE')) {
+                            const byP = kind === 'fireP';
+                            T.fire = { by: byP ? 'p' : 'e', f: _frameCount, d: D, victimSees: byP ? E.detectionTimer > 60 : !!E.inVision, victimHears: byP ? recentObs(eSa(E)) : recentObs(pSa(E)) };
+                        }
+                        if (kind === 'hitP' || kind === 'hitE') {
+                            const isAmb = /奇襲/.test(String(text || ''));
+                            if (kind === 'hitP' && isAmb) amb.e++;
+                            if (T.firstDmg == null) { const byP = kind === 'hitE'; T.firstDmg = { by: byP ? 'p' : 'e', f: _frameCount, d: D, ambush: byP ? null : isAmb }; }
+                        }
+                        if (kind === 'killE' && !sunk) sunk = 'e';
+                        if (kind === 'deathP' && !sunk && !player._defeat) sunk = 'p';
+                    }
+                } catch (e) { }
+                return _mre.apply(this, arguments);
+            };
+            const amb0 = huntStats ? huntStats.ambushes || 0 : 0;
+            const dist = [], bright = { mv: [], st: [] };
             const stepN = 30;
             while (_frameCount < F) {
                 window.__simSteps(stepN); const E = E0(); if (!E || !player || player.hp <= 0 || sectorCleared) break; const f = _frameCount;
                 const D = Math.hypot(E.x - player.x, E.y - player.y);
-                if (T.hearP == null && heard(E, 'p')) T.hearP = f;
-                if (T.hearE == null && heard(E, 'e')) T.hearE = f;
+                if (T.hearP == null && anyObs(pSa(E))) T.hearP = f;
+                if (T.hearE == null && anyObs(eSa(E))) T.hearE = f;
                 if (T.seeP == null && E.inVision) { T.seeP = f; T.seePd = Math.round(D); }
                 if (T.seeE == null && E.detectionTimer > 60) { T.seeE = f; T.seeEd = Math.round(D); }
-                const evs = matchRec ? matchRec.ev : [];
-                const fe = evs.filter(q => q.kind === 'fireP' || q.kind === 'fireE');
-                if (T.fire == null && fe.length) { const q = fe[0]; T.fire = { by: q.kind === 'fireP' ? 'p' : 'e', f: q.t, d: Math.round(D), victimSees: q.kind === 'fireP' ? E.detectionTimer > 60 : !!E.inVision, victimHears: q.kind === 'fireP' ? heard(E, 'e') : heard(E, 'p') }; }
-                if (T.firstDmg == null) {
-                    if (E.hp < eh) T.firstDmg = { by: 'p', f, d: Math.round(D), dmg: Math.round(eh - E.hp), victimAware: E.detectionTimer > 60 || heard(E, 'e') };
-                    else if (player.hp < ph) T.firstDmg = { by: 'e', f, d: Math.round(D), dmg: Math.round(ph - player.hp), victimAware: !!E.inVision || heard(E, 'p') };
-                }
-                ph = player.hp; eh = E.hp;
                 if (f % 600 < stepN) {
                     dist.push(Math.round(D));
                     for (const s of [player, E]) { const b = Math.min(1, sigPeak(s, 'optic') + 0.5 * sigPeak(s, 'heat')); const v = Math.hypot(s.vx || 0, s.vy || 0) || (s.currentSpeed || 0); (v > 0.3 ? bright.mv : bright.st).push(+b.toFixed(3)); }
                 }
             }
-            const rr = matchRecordData(); const amb = { p: 0, e: 0 }, hits = { p: 0, e: 0 };
-            for (const q of rr.ev) { if (q.kind === 'hitP') { hits.e++; if (/奇襲/.test(q.text || '')) amb.e++; } if (q.kind === 'hitE') hits.p++; }
-            amb.p = huntStats ? huntStats.ambushes || 0 : 0;
+            const rr = matchRecordData();
+            amb.p = (huntStats ? huntStats.ambushes || 0 : 0) - amb0;
             const med = a => a.length ? a.slice().sort((x, y) => x - y)[a.length >> 1] : null;
-            return { name, frames: _frameCount, winner: rr.result.winner, score: coreScore, T, amb, hits, dmed: med(dist), dmin: dist.length ? Math.min(...dist) : null, bMove: med(bright.mv), bStill: med(bright.st), pHp: Math.round(Math.max(0, player.hp)), eHp: E0() ? Math.round(E0().hp) : 0 };
+            return { name, frames: _frameCount, winner: rr.result.winner, score: coreScore, T, amb, sunk, dmed: med(dist), dmin: dist.length ? Math.min(...dist) : null, bMove: med(bright.mv), bStill: med(bright.st), pHp: Math.round(Math.max(0, player.hp)), eHp: E0() ? Math.round(E0().hp) : 0 };
         }, [...c, F]);
         r.errors = errs.slice(0, 3); await p.close(); return r;
     }
