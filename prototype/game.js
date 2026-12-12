@@ -1887,6 +1887,8 @@ const DRONE_SPEC = {
 const REPAIR_KIT_HP = 700, REPAIR_KIT_TIME = 360;
 // 第26弾 (オーナー指示): コロニーの補給は1つのコロニーで1回だけ — 弾は積み込み計画まで満タン・資材は+3個まで・完成品とキットは補給できない
 const COLONY_SUPPLY_MAT = 2; // 第124弾: 補給は弾 + 資材2個 (完成品・キットは補給できない)
+// 第257弾 (検証プレイ): コア試作はドローンを出さない仕様なのに、補給の資材2個から双方が戦闘機を組み立てて発進していた (COM対戦17戦中15戦)。コア試作では補給は弾だけにする
+function colonySupplyMat() { return coreMode ? 0 : COLONY_SUPPLY_MAT; }
 const SHIP_DRONES = {
     carrier: ['attack', 'mech', 'build', 'scout', 'decoy', 'buoy', 'barrier', 'higgs', 'flash', 'noise', 'smoke', 'fsos', 'lure', 'bcn_heat', 'bcn_optic', 'bcn_em', 'bcn_higgs', 'fogspray', 'fogblow', 'fakecache', 'linkcut', 'repair', 'boarder', 'guard'],
     assault: ['attack', 'build', 'flash', 'noise', 'smoke', 'fsos', 'lure', 'bcn_heat', 'bcn_optic', 'bcn_em', 'bcn_higgs', 'fogspray', 'fogblow', 'fakecache', 'linkcut', 'repair', 'boarder', 'guard'],
@@ -5801,10 +5803,10 @@ class Ship {
                         if (sp.col) _colUsedMark(sp.col, 'E');
                         const refilled = this.ammoK < this._fullK || this.ammoM < this._fullM;
                         observeRestockP(this, refilled);
-                        const mat = sp.col ? Math.max(0, Math.min(COLONY_SUPPLY_MAT, enemyMatCap() - enemyMat)) : 0;
+                        const mat = sp.col ? Math.max(0, Math.min(colonySupplyMat(), enemyMatCap() - enemyMat)) : 0;
                         reactionEvent(this, 'supply', reactionSupplyAmount(Math.max(0, this._fullK - this.ammoK),
                             Math.max(0, this._fullM - this.ammoM), this._fullK, this._fullM, mat));
-                        this.ammoK = this._fullK; this.ammoM = this._fullM; this._kMag = KINETIC_MAG; this._kReload = 0; this._mReload = 0; if (sp.col) enemyAddMat(COLONY_SUPPLY_MAT); // 第199弾: 資材+2 (自機と同じ)
+                        this.ammoK = this._fullK; this.ammoM = this._fullM; this._kMag = KINETIC_MAG; this._kReload = 0; this._mReload = 0; if (sp.col) enemyAddMat(colonySupplyMat()); // 第199弾: 資材+2 (自機と同じ)
                         this._supply = null;
                         this.aiState = 'hunting'; this.huntTimer = 900; this.lurking = false;
                         comThinkEvent('e', '補給完了 (実弾' + this.ammoK + '・ミサイル' + this.ammoM + ') → 狩りへ戻る', 'e' + this.uid);
@@ -9154,7 +9156,7 @@ function updateResupply() {
     if (_resupply.p < 1) return;
     // 第26弾 (オーナー指示): 1つのコロニーで1回だけ — 弾は積み込み計画まで満タン・資材は+3個まで。完成品・リペアキット・修理は無し
     { const beforeK = cargo.ammoK, beforeM = cargo.ammoM, lo = shipLoadout(gameState.shipType);
-      const gotA = refillAmmo(); observeRestockE(gotA > 0); const gotM = addMaterials(COLONY_SUPPLY_MAT); _colUsedMark(best, 'P');
+      const gotA = refillAmmo(); observeRestockE(gotA > 0); const gotM = addMaterials(colonySupplyMat()); _colUsedMark(best, 'P');
       reactionEvent(player, 'supply', reactionSupplyAmount(cargo.ammoK - beforeK, cargo.ammoM - beforeM,
           lo.ammoK * AMMO_PER_SLOT.kinetic, lo.ammoM * AMMO_PER_SLOT.missile, gotM));
       matchRecEvent('supplyP', best.x, best.y, '自艦: コロニーで補給');
@@ -9236,7 +9238,7 @@ function hackColonyByPlayer(st) {
     sfxUI('cap_done_colony');
     const n = coloniesOwned('player');
     { const cp1 = cpTotal(); effects.push({ x: st.x, y: st.y - 120, text: '演算力 ' + cp0.toFixed(1) + ' → ' + cp1.toFixed(1), life: 3, type: 'floatText', c: '#39ff88' }); logMessage('COLONY: 演算力 ' + cp0.toFixed(1) + ' → ' + cp1.toFixed(1) + ' (解析が速く・遠く弱い信号も解析でき・精度も上がる)', 'system-msg'); } // 第72弾: 占有の効果を見える形に
-    logMessage('COLONY: コロニーを占有 (' + n + 'つ' + (was === 'enemy' ? '・敵から奪還' : '') + ')' + (_colUsed(st, 'P') ? ' — ここの補給はもう使った' : ' — ここで1回だけ補給できる (弾を満タン・資材+' + COLONY_SUPPLY_MAT + ')') + '。演算力 ×' + (Math.round(analysisPower('player') * 100) / 100) + ' (解析と識別が速くなる)', 'system-msg');
+    logMessage('COLONY: コロニーを占有 (' + n + 'つ' + (was === 'enemy' ? '・敵から奪還' : '') + ')' + (_colUsed(st, 'P') ? ' — ここの補給はもう使った' : ' — ここで1回だけ補給できる (弾を満タン' + (colonySupplyMat() ? '・資材+' + colonySupplyMat() : '') + ')') + '。演算力 ×' + (Math.round(analysisPower('player') * 100) / 100) + ' (解析と識別が速くなる)', 'system-msg');
     updateColonyIntel(true);
 }
 function _colonyIntelHint(n) {
@@ -9295,11 +9297,11 @@ function updateEnemyColonySupply() {
         if ((e._colSup.t += gameSpeedFactor) < RESUPPLY_TIME) continue;
         const refilled = e.ammoK < e._fullK || e.ammoM < e._fullM;
         observeRestockP(e, refilled);
-        const mat = Math.max(0, Math.min(COLONY_SUPPLY_MAT, enemyMatCap() - enemyMat));
+        const mat = Math.max(0, Math.min(colonySupplyMat(), enemyMatCap() - enemyMat));
         reactionEvent(e, 'supply', reactionSupplyAmount(Math.max(0, e._fullK - e.ammoK),
             Math.max(0, e._fullM - e.ammoM), e._fullK, e._fullM, mat));
-        _colUsedMark(best, 'E'); e.ammoK = e._fullK; e.ammoM = e._fullM; enemyAddMat(COLONY_SUPPLY_MAT); e._colSup = null;
-        comThinkEvent('e', 'コロニーで補給 (弾を満タン・資材+' + COLONY_SUPPLY_MAT + ' → ' + enemyMat + '個)', 'e' + e.uid);
+        _colUsedMark(best, 'E'); e.ammoK = e._fullK; e.ammoM = e._fullM; enemyAddMat(colonySupplyMat()); e._colSup = null;
+        comThinkEvent('e', 'コロニーで補給 (弾を満タン' + (colonySupplyMat() ? '・資材+' + colonySupplyMat() + ' → ' + enemyMat + '個' : '') + ')', 'e' + e.uid);
     }
 }
 function updateEnemyColonyCapture() {
@@ -23761,7 +23763,7 @@ function capPlayList(c, P, te) {
     }
     if (canLaunch('build', 'dr_turret') && !playerDrones.some(d => d.type === 'build' && d.hp > 0)) add('turret', 'dr_turret', '砲台を据える', '艦の近くに設置 (射程2200u) — 近づく相手を撃つ/設置中は動けず信号が出る', () => deployDrone('build'), 0.9);
     if (st('decoy') > 0 && est) add('decoy', 'dc_mirror', 'デコイを敵の方へ流す', '熱源を放って相手を引きつける — 狙いが逸れる/信号が増える', () => { const a = Math.atan2(est.y - player.y, est.x - player.x), t = clampToMapCircle(player.x + Math.cos(a + 0.5) * 2500, player.y + Math.sin(a + 0.5) * 2500, 1500); _comUseItem('decoy', t.x, t.y); }, 1.0);
-    if (st('noise') > 0) add('noise', 'dc_silent', 'ノイズメーカーを流す', '偽の音源を走らせる — 相手が音を取り違える/自分の位置は変わらない', () => { player.targetEntity = null; useNoise(est ? Math.atan2(player.y - est.y, player.x - est.x) + (Math.random() - 0.5) : undefined); }, 0.9);
+    if (st('noise') > 0) add('noise', 'dc_silent', 'ノイズメーカーを流す', '偽の音源を走らせる — 相手が音を取り違える/自分の位置は変わらない', () => { if ((cargo.stock.noise || 0) <= 0) return; cargo.stock.noise--; _hudCache.cargo = null; player.targetEntity = null; useNoise(est ? Math.atan2(player.y - est.y, player.x - est.x) + (Math.random() - 0.5) : undefined); }, 0.9); // 第257弾: 在庫を減らす (旧: 自機AIのノイズメーカーが減らず、1個積みで1試合に4回流していた)
     if (st('repair') > 0 && hurt && !(player._kitT > 0) && player.maxHp - player.hp >= REPAIR_KIT_HP * 0.8 && !(_frameCount - (player._lastHitF ?? -1e9) < 600)) add('repair', 'it_repair', 'リペアキットで修理', '6秒かけて耐久+700 — 撃たれていない今のうちに/修理中は熱とEMが漏れる', () => _comUseItem('repair'), 1.6);
     if (st('flash') > 0 && est && est.vis && Math.hypot(est.x - player.x, est.y - player.y) <= 2500) add('flash', 'cb_flash_strike', '閃光弾で目を焼く', '半径2500uの敵のセンサーを5秒焼く — 先制のチャンス/自分の位置が見える', () => _comUseItem('flash'), 0.8);
     const far = playerDrones.filter(d => d.hp > 0 && (d.type === 'attack' || d.type === 'mech' || d.type === 'scout') && Math.hypot(d.x - player.x, d.y - player.y) > 3500);
