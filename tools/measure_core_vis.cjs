@@ -1,0 +1,76 @@
+// 第258弾 (計測のみ): コア試作で「見る側の霧の上限」を外した目視を試す。ゲーム本体は変えず、読み込む時だけ書き換える。
+//   V0 = 今のまま (見える距離 = min(見る側の有視界の視線, 450+3200×相手の明るさ))
+//   V1 = 見る側の上限を外す: 見える距離 = (450+K×相手の明るさ) ÷ (1 + C×視線上の雲の量[濃さ100%の1000u=1])。450uの内は必ず見える
+//   VAR=V0|V1 K=3200 C=1 MIN=15 W=4
+// 準備: python3 -m http.server 8099 (リポジトリの一番上で)
+// 使い方: VAR=V1 K=8000 node tools/measure_core_vis.cjs out.json prototype/game.js
+const fs = require('fs'), { chromium } = require('playwright');
+const out = process.argv[2]; let src = fs.readFileSync(process.argv[3], 'utf8');
+const F = (+process.env.MIN || 15) * 3600, W = +process.env.W || 4, VAR = process.env.VAR || 'V0';
+const K = +process.env.K || 3200, C = process.env.C === undefined ? 1 : +process.env.C;
+const SEEDS = (process.env.SEEDS || '501,502').split(',').map(Number);
+function patch(s, a, b) { if (!s.includes(a)) throw new Error('patch miss: ' + a.slice(0, 60)); return s.replace(a, b); }
+if (VAR === 'V1') {
+    src = patch(src, 'function coreScoreTick() {',
+        `function coreSeeReach(t, ox, oy) {
+    const b = Math.min(1, sigPeak(t, 'optic') + 0.5 * sigPeak(t, 'heat'));
+    const dx = t.x - ox, dy = t.y - oy, d = Math.hypot(dx, dy), n = Math.max(1, Math.ceil(d / 150));
+    let c = 0; for (let i = 1; i <= n; i++) c += getHiggsIntensity(ox + dx * i / n, oy + dy * i / n);
+    c *= d / n / 1000;
+    return Math.max(VIS_CLOSE, (CORE.visMin + ${K} * b) / (1 + ${C} * c));
+}
+function coreScoreTick() {`);
+    src = patch(src, 'dist <= visionReachAt(Math.atan2(e.y - player.y, e.x - player.x)) * (_vj ? 1 - _vj.deg : 1) && dist <= coreVisMax(e)',
+        '(coreMode ? dist <= coreSeeReach(e, player.x, player.y) : (dist <= visionReachAt(Math.atan2(e.y - player.y, e.x - player.x)) * (_vj ? 1 - _vj.deg : 1) && dist <= coreVisMax(e)))');
+    src = patch(src, 'distToPlayer <= coreVisMax(player) && distToPlayer < Math.max(visClose(this), myDetectRange) && losReach(this.x, this.y, Math.atan2(player.y - this.y, player.x - this.x), Math.max(VIS_CLOSE, myDetectRange)) >= distToPlayer',
+        '(coreMode ? distToPlayer <= coreSeeReach(player, this.x, this.y) : (distToPlayer <= coreVisMax(player) && distToPlayer < Math.max(visClose(this), myDetectRange) && losReach(this.x, this.y, Math.atan2(player.y - this.y, player.x - this.x), Math.max(VIS_CLOSE, myDetectRange)) >= distToPlayer))');
+}
+const pairs = [['standard', 'standard'], ['aggressive', 'aggressive'], ['stealthy', 'stealthy'], ['hunter', 'hunter'], ['cautious', 'cautious'], ['aggressive', 'stealthy'], ['hunter', 'aggressive'], ['schemer', 'standard']];
+const cases = []; for (const [a, b] of pairs) for (const sd of SEEDS) cases.push([a + '-' + b + '-' + sd, sd + a.length * 13 + b.length, a, b]);
+(async () => {
+    const br = await chromium.launch(); const res = []; let i = 0;
+    async function one(c) {
+        const p = await br.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
+        await p.addInitScript(s => { let a = s >>> 0; window.__R = () => { a = s >>> 0 }; Math.random = () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }; window.requestAnimationFrame = () => 0 }, c[1]);
+        await p.route('**/prototype/game.js*', r => r.fulfill({ status: 200, contentType: 'application/javascript', body: src }));
+        await p.goto('http://127.0.0.1:8099/prototype/index.html');
+        const r = await p.evaluate(([name, seed, pP, eP, F]) => {
+            localStorage.setItem('darkEchoBriefed', '1'); comCfg = comDefaultCfg();
+            Object.assign(comCfg, { ship: 'assault', enemy: 'assault', mode: 'core', pPreset: pP, ePreset: eP, pp: { ...COM_PRESETS[pP].p }, ep: { ...COM_PRESETS[eP].p }, pCtl: 'com', higgsView: true, think: false, cap: false, lo: null });
+            window.__R(); window.__rpSeed = seed; gameLoopRunning = true; startComDemo();
+            const E0 = () => enemies.find(e => e.type !== 'fighter');
+            const T = { hearP: null, hearE: null, seeP: null, seeE: null, seePd: null, seeEd: null, fire: null, firstDmg: null };
+            let ph = player.hp, eh = E0().hp, nFire = 0; const dist = [], bright = { mv: [], st: [] };
+            const heard = (E, side) => side === 'p' ? !!(_signalAnalysis[enemySid(E)] && _signalAnalysis[enemySid(E)].obs.length) : !!(E._B.est && !E._B.guess);
+            const stepN = 30;
+            while (_frameCount < F) {
+                window.__simSteps(stepN); const E = E0(); if (!E || !player || player.hp <= 0 || sectorCleared) break; const f = _frameCount;
+                const D = Math.hypot(E.x - player.x, E.y - player.y);
+                if (T.hearP == null && heard(E, 'p')) T.hearP = f;
+                if (T.hearE == null && heard(E, 'e')) T.hearE = f;
+                if (T.seeP == null && E.inVision) { T.seeP = f; T.seePd = Math.round(D); }
+                if (T.seeE == null && E.detectionTimer > 60) { T.seeE = f; T.seeEd = Math.round(D); }
+                const evs = matchRec ? matchRec.ev : [];
+                const fe = evs.filter(q => q.kind === 'fireP' || q.kind === 'fireE');
+                if (T.fire == null && fe.length) { const q = fe[0]; T.fire = { by: q.kind === 'fireP' ? 'p' : 'e', f: q.t, d: Math.round(D), victimSees: q.kind === 'fireP' ? E.detectionTimer > 60 : !!E.inVision, victimHears: q.kind === 'fireP' ? heard(E, 'e') : heard(E, 'p') }; }
+                if (T.firstDmg == null) {
+                    if (E.hp < eh) T.firstDmg = { by: 'p', f, d: Math.round(D), dmg: Math.round(eh - E.hp), victimAware: E.detectionTimer > 60 || heard(E, 'e') };
+                    else if (player.hp < ph) T.firstDmg = { by: 'e', f, d: Math.round(D), dmg: Math.round(ph - player.hp), victimAware: !!E.inVision || heard(E, 'p') };
+                }
+                ph = player.hp; eh = E.hp;
+                if (f % 600 < stepN) {
+                    dist.push(Math.round(D));
+                    for (const s of [player, E]) { const b = Math.min(1, sigPeak(s, 'optic') + 0.5 * sigPeak(s, 'heat')); const v = Math.hypot(s.vx || 0, s.vy || 0) || (s.currentSpeed || 0); (v > 0.3 ? bright.mv : bright.st).push(+b.toFixed(3)); }
+                }
+            }
+            const rr = matchRecordData(); const amb = { p: 0, e: 0 }, hits = { p: 0, e: 0 };
+            for (const q of rr.ev) { if (q.kind === 'hitP') { hits.e++; if (/奇襲/.test(q.text || '')) amb.e++; } if (q.kind === 'hitE') hits.p++; }
+            amb.p = huntStats ? huntStats.ambushes || 0 : 0;
+            const med = a => a.length ? a.slice().sort((x, y) => x - y)[a.length >> 1] : null;
+            return { name, frames: _frameCount, winner: rr.result.winner, score: coreScore, T, amb, hits, dmed: med(dist), dmin: dist.length ? Math.min(...dist) : null, bMove: med(bright.mv), bStill: med(bright.st), pHp: Math.round(Math.max(0, player.hp)), eHp: E0() ? Math.round(E0().hp) : 0 };
+        }, [...c, F]);
+        r.errors = errs.slice(0, 3); await p.close(); return r;
+    }
+    async function wk() { while (i < cases.length) { const c = cases[i++]; try { const r = await one(c); res.push(r); console.log(r.name, r.frames, r.winner, 'see', r.T.seeP, r.T.seePd, r.T.seeE, r.T.seeEd, 'fire', JSON.stringify(r.T.fire), 'amb', r.amb.p, r.amb.e, r.errors.length ? 'ERR ' + r.errors[0] : '') } catch (e) { console.log('ERR', c[0], e.message) } fs.writeFileSync(out, JSON.stringify(res, null, 1)) } }
+    await Promise.all(Array.from({ length: W }, wk)); await br.close();
+})();
