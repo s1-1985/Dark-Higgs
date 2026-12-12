@@ -3813,11 +3813,27 @@ function beamNearMiss(x0, y0, x1, y1, byPlayer, hitTarget) {
     const chk = (t) => { if (t && t !== hitTarget && t.hp > 0 && !t._dying && _segDist(t.x, t.y, x0, y0, x1, y1) < BEAM_NEAR_R) applyDaze(t, BEAM_NEAR_DAZE, 'ビームが至近を通過'); };
     if (byPlayer) { for (const e of enemies) chk(e); } else chk(player);
 }
-function applyStrikeBonuses(byPlayer, attacker, target, hitAng, wType, fromDrone) {
+// 第259弾: 「相手がこちらに気付いていない」の判定を自機も敵も同じ式にする (敵の奇襲 enemyArmAmbush と同じ):
+//   相手がこちらを見ていない・10秒こちらの信号を受けていない・45秒以内に撃たれていない。撃った瞬間に弾ごとに記録する
+//   (旧: 自機の奇襲は着弾の瞬間の detectionState === 'unaware' — 一度警戒すると見失って45秒たつまで戻らず、敵より成立しにくかった)
+function enemyUnawareOfPlayer(E) {
+    if (!E || E.hp <= 0 || E.detectionTimer > 60) return false;
+    const sa = E._sa; let last = sa && sa.ping ? sa.ping.f : -1e9;
+    if (sa && sa.obs) for (const o of sa.obs) if ((o.f || 0) > last) last = o.f || 0;
+    return _frameCount - last > 600 && _frameCount > (E._alertUntil || 0);
+}
+function playerUnawareUids() {
+    let set = null;
+    for (const e of enemies) if (e.type !== 'fighter' && enemyUnawareOfPlayer(e)) (set || (set = new Set())).add(e.uid);
+    return set;
+}
+function applyStrikeBonuses(byPlayer, attacker, target, hitAng, wType, fromDrone, snap) {
     let mult = 1, preempt = false;
     // 奇襲が成立するのは「本当に気付いていない」敵だけ (直近45秒以内に撃たれた敵は警戒を解かない)
     // 第39弾: ドローン・艦載機の弾は奇襲にならない (自機も敵も同じ。旧: 自機のドローンだけ×3.5が乗り、Techのミサイル1発で潜航型が沈んだ)
-    const _wasUnaware = byPlayer && !fromDrone && target !== player && target.detectionState === 'unaware' && _frameCount > (target._alertUntil || 0);
+    // 第259弾: 撃った瞬間に気付いていなかった (弾に記録した snap) か、着弾の瞬間に気付いていない — 敵の奇襲 (下の unseen) と同じ形
+    const _wasUnaware = byPlayer && !fromDrone && target !== player && target.type !== 'fighter' && _frameCount > (target._alertUntil || 0) &&
+        ((snap && snap.has && snap.has(target.uid)) || enemyUnawareOfPlayer(target));
     let diff = hitAng - target.angle;
     while (diff < -Math.PI) diff += Math.PI * 2;
     while (diff > Math.PI) diff -= Math.PI * 2;
@@ -3865,7 +3881,7 @@ function applyStrikeBonuses(byPlayer, attacker, target, hitAng, wType, fromDrone
         while (passiveBearings.length > PASSIVE_BEARING_MAX) passiveBearings.shift();
     }
     if (byPlayer && target !== player) {
-        if (target.detectionState === 'unaware' && _wasUnaware) {
+        if (_wasUnaware && !(target._staggerTimer > 0)) {
             // 奇襲成功: 大ダメージ + 混乱 (火器管制ダウン・追撃ボーナス窓)
             mult *= wType === 'beam' ? AMBUSH_PREEMPT_BEAM_MULT : (coreMode ? CORE.ambushMul : AMBUSH_PREEMPT_MULT);
             preempt = true;
@@ -3888,7 +3904,8 @@ function applyStrikeBonuses(byPlayer, attacker, target, hitAng, wType, fromDrone
         const _sid = attacker ? enemySid(attacker) : null, _sa = _sid && _signalAnalysis[_sid];
         const _lastHeard = _sa ? Math.max(_sa.obs.length ? _sa.obs[_sa.obs.length - 1].f : -1e9, _sa.ping ? _sa.ping.f : -1e9) : -1e9;
         // 第80弾: 「気付いていない」は撃った瞬間で判定する (旧: 着弾の瞬間 — 自艦は必ず発射の閃光/推進炎を聞くので、敵の奇襲は成立しなかった)
-        const _armed = attacker && attacker._armUnseen && _frameCount - (attacker._armF || -1e9) < 900;
+        // 第259弾: 撃った瞬間の判定は弾ごとに持つ (旧: 艦ごとの印 — 3連装や次の発射で上書きされ、先に撃った弾の奇襲が消えていた)
+        const _armed = snap !== undefined && snap !== null && typeof snap === 'boolean' ? snap : (attacker && attacker._armUnseen && _frameCount - (attacker._armF || -1e9) < 900);
         const unseen = !fromDrone && attacker && attacker.type !== 'fighter' && (_armed || (!attacker.inVision && _frameCount - _lastHeard > 600)) && _frameCount > (player._alertUntil || 0);
         if (attacker) attacker._armUnseen = false;
         player._alertUntil = _frameCount + ENEMY_ALERT_MEMORY;
@@ -3924,6 +3941,7 @@ function applyStrikeBonuses(byPlayer, attacker, target, hitAng, wType, fromDrone
 class Projectile {
     constructor(x, y, target, isPlayer, type, dmgScale = 1) {
         this.x = x; this.y = y; this.isPlayer = isPlayer; this.type = type;
+        if (isPlayer && typeof enemies !== 'undefined') this._unaw = playerUnawareUids(); // 第259弾: 撃った瞬間に気付いていない敵
         this.ox = x; this.oy = y; // 第22弾: 撃った位置 (撃沈の原因の表示用)
         this.target = target;
         this.active = true;
@@ -4188,7 +4206,7 @@ class Projectile {
             if (ghostMissRoll(this)) { this._evaded = true; effects.push({ x: hitTarget.x, y: hitTarget.y - 30, text: 'ゴースト — 外れ', life: 1.0, type: 'floatText', c: '#c9a6ff' }); if (this.type === 'missile') { nearMissBlast(this.x, this.y, this.isPlayer, this.dmg); this.active = false; } return; } // 第199弾: ゴーストへの射撃は命中率×0.6
             // 奇襲(×3.5+混乱)・後方被弾(×1.5)・混乱中追撃(×1.75)・サブシステム損傷を一括判定
             const _hitAng = Math.atan2(this.y - hitTarget.y, this.x - hitTarget.x);
-            const _strike = applyStrikeBonuses(this.isPlayer, this.owner || null, hitTarget, _hitAng, this.type, !!this.fromDrone);
+            const _strike = applyStrikeBonuses(this.isPlayer, this.owner || null, hitTarget, _hitAng, this.type, !!this.fromDrone, this.isPlayer ? this._unaw : this._arm);
             let dmgMult = _strike.mult;
             const preemptive = _strike.preempt;
             // §3-1 装甲: 武器種別耐性 (敵弾が自機に当たる時のみ)
@@ -6024,7 +6042,7 @@ class Ship {
                         }
                         _beamShooter = this; // beam即着弾用: 発射元を渡す (奇襲被弾の対称判定)
                         const _eproj = new Projectile(this.x, this.y, projTarget, false, wType, this.upgDmg || 1);
-                        _eproj.owner = this; // kinetic/missile着弾時の奇襲被弾判定用
+                        _eproj.owner = this; _eproj._arm = !!this._armUnseen; // kinetic/missile着弾時の奇襲被弾判定用 (第259弾: 撃った瞬間の判定を弾に持たせる)
                         { const _m = epm(this); // 第33弾: 敵の部品
                           if (wType === 'kinetic') _eproj.dmg *= _m.kinDmg * _m.dmgAll;
                           else if (wType === 'missile') { _eproj.dmg *= _m.mslDmg * _m.dmgAll; _eproj.maxDist *= _m.mslRange; _eproj.speed *= _m.mslSpeed; _eproj._locked = this.detectionTimer > 60; /* 第180弾: 敵が自艦を目視している時 (旧: 自艦に見られている時) */ _eproj.quiet = !!_m.mslQuiet; _eproj.emp = !!_m.emp; _eproj._turnMul = _m.mslTurn; _eproj.seekR = _m.seeker ? 1300 : 900; } } // 第39弾: 終末シーカーは自機と同じ 900u (部品で1300u)
@@ -20248,7 +20266,7 @@ function enemyShoot(e, wType, ax, ay, why) {
         }
         _beamShooter = e;
         const pr = new Projectile(e.x, e.y, projTarget, false, wType, e.upgDmg || 1);
-        pr.owner = e;
+        pr.owner = e; pr._arm = !!e._armUnseen; // 第259弾
         const m = epm(e);
         if (wType === 'kinetic') pr.dmg *= m.kinDmg * m.dmgAll;
         else if (wType === 'missile') { pr.dmg *= m.mslDmg * m.dmgAll; pr.maxDist *= m.mslRange; pr.speed *= m.mslSpeed; pr._locked = e.detectionTimer > 60; pr.quiet = !!m.mslQuiet; pr.emp = !!m.emp; pr._turnMul = m.mslTurn; pr.seekR = m.seeker ? 1300 : 900; }
