@@ -8337,7 +8337,7 @@ function _applyGenMT() {
 // ═══ 第59弾 (オーナー): AIの解析力をその場で調整 — 帯域バーの右隣のトグル。低 → 標準 → 高 → 最大 (MT の AI ゲイン 0.5/1/1.5/2) ═══
 //   高いほど 解析・識別が速い (×1.4まで)・助言が速く細かい・視界外の命中の観測が正確。代わりに演算の電磁波・熱が漏れる (ゲイン²)。低いと漏れは減るが 解析が遅く 誤判断が増える
 const AI_LEVELS = [{ g: 0.5, jp: '低' }, { g: 0.75, jp: 'やや低' }, { g: 1, jp: '標準' }, { g: 1.5, jp: '高' }, { g: 2, jp: '最大' }]; // 第90弾: 5段階
-function aiLevelIdx() { const r = genAlloc.ai / 50; let bi = 2, bd = 9; AI_LEVELS.forEach((l, i) => { const d = Math.abs(l.g - r); if (d < bd) { bd = d; bi = i; } }); return bi; }
+function aiLevelIdx(alloc = genAlloc) { const r = alloc.ai / 50; let bi = 2, bd = 9; AI_LEVELS.forEach((l, i) => { const d = Math.abs(l.g - r); if (d < bd) { bd = d; bi = i; } }); return bi; }
 function cycleAiLevel() {
     const n = (aiLevelIdx() + 1) % AI_LEVELS.length;
     setGenMT('ai', AI_LEVELS[n].g);
@@ -8346,15 +8346,16 @@ function cycleAiLevel() {
     _syncAiBtn(true);
 }
 let _aiBtnLast = '';
-function _syncAiBtn(force) {
+function _syncAiBtn(force, alloc = genAlloc) {
     const b = document.getElementById('btn-ai-level'); if (!b) return;
-    const i = aiLevelIdx(), key = i + ':' + (comDemo ? 1 : 0);
+    const i = aiLevelIdx(alloc), key = i + ':' + (comDemo ? 1 : 0);
     if (!force && key === _aiBtnLast) return; _aiBtnLast = key;
     b.querySelectorAll('.ai-seg i').forEach((e, k) => e.classList.toggle('on', k <= i));
     b.querySelector('.ai-val').textContent = AI_LEVELS[i].jp;
+    b.setAttribute('aria-label', 'AI出力 ' + AI_LEVELS[i].jp + '、5段階の' + (i + 1));
     b.classList.toggle('hot', i >= 3); b.classList.toggle('low', i <= 1);
 }
-document.getElementById('btn-ai-level')?.addEventListener('click', (e) => { e.stopPropagation(); if (!obsOnly()) cycleAiLevel(); });
+document.getElementById('btn-ai-level')?.addEventListener('click', (e) => { e.stopPropagation(); if (!playReplay && !obsOnly()) cycleAiLevel(); });
 function _syncMTPanel() {
     const pn = document.getElementById('mt-panel');
     if (!pn) return;
@@ -8751,8 +8752,7 @@ function switchBand(s, quiet) {
     currentSensor = sensorOrder[0] || currentSensor;
     _syncBandUI();
     if (!quiet) {
-        const leak = sensorOrder.slice(1).map(b => BAND_JP[b] || b).join('・');
-        logMessage(`SENSOR: ${SENSOR_INFO[s].name} ${sensorsOn[s] ? 'ON' : 'OFF'} — 聴いている帯域 ${sensorOrder.length}本` + (leak ? ` (漏れる: ${leak})` : ' (漏れなし)'), 'system-msg');
+        logMessage(sensorSettingText(s), 'system-msg');
         sfxUI(sensorsOn[s] ? 'ui_toggle_on' : 'ui_toggle_off');
     }
 }
@@ -8772,11 +8772,17 @@ function setBandLevel(s, lvl, quiet) {
     if (!sensorsOn[s]) switchBand(s, true);
     if (sensorLv[s] !== lvl) { sensorLv[s] = lvl; _syncBandUI(); }
 }
+function sensorSettingText(s) {
+    const lv = sensorsOn[s] ? sensorLv[s] : 0;
+    const msg = lv ? '感度 ' + LV_JP[lv] + '・距離×' + LV_RANGE[lv] + (lv === 3 ? '・方位誤差×' + HI_NOISE : '') : 'OFF';
+    const leak = sensorOrder.filter(b => sensorLeak(b) > 0).map(b => BAND_JP[b]).join('・');
+    const note = !sensorOrder.length ? '全帯域OFF・方位取得停止' : leak ? '受信機の漏れ ' + leak : '受信機の漏れなし';
+    return SENSOR_INFO[s].name + ' ' + msg + '（' + note + '）';
+}
 function _bandLevelMsg(s, quiet) {
     if (quiet) return;
-    const leak = sensorOrder.map((b, i) => leakMult(i, sensorLv[b]) > 0 ? (BAND_JP[b] || b) : null).filter(Boolean).join('・');
     const lv = sensorLv[s];
-    logMessage(`SENSOR: ${SENSOR_INFO[s].name} ${!sensorsOn[s] ? 'OFF' : '感度 ' + LV_JP[lv] + ' — 受信距離×' + LV_RANGE[lv] + (lv === 3 ? '・漏れ+1本分・雑音で方位誤差×1.3' : lv === 1 ? '・漏れ少なめ' : '')}` + (!sensorOrder.length ? ' (全帯域OFF — 何も聴こえないが漏らさない)' : leak ? ` (自艦が漏らす: ${leak})` : ' (漏れなし)'), 'system-msg');
+    logMessage(sensorSettingText(s), 'system-msg');
     if (!(sensorsOn[s] && lv === 1) && sensorOrder.length) sfxUI(sensorsOn[s] ? 'ui_level_' + lv : 'ui_toggle_off');
 }
 // 基準の艦 (巡航の攻撃型) がその帯域で聞こえる距離の円を3秒だけ出す (感度・ソナーを変えた時に半径の見当をつける)。第43弾
@@ -8794,16 +8800,11 @@ function _showRefRing(b) { _refHi = { b, f: _frameCount }; }
 function _syncBandUI() {
     document.querySelectorAll('.sns-btn').forEach(b => b.classList.toggle('active', sensorsOn[(b.id || '').replace('sensor-', '')]));
     if (typeof window.applySensorGcb === 'function') window.applySensorGcb(currentSensor);
-    document.querySelectorAll('.band-btn').forEach(b => {
-        const on = !!sensorsOn[b.dataset.band];
-        b.classList.toggle('tuned', on);
-        b.classList.toggle('off', !on);
-        const lv = sensorLv[b.dataset.band];
-        b.classList.toggle('leak', on && leakMult(sensorOrder.indexOf(b.dataset.band), lv) > 0);
-        b.classList.toggle('hi', on && lv === 3);
-        b.classList.toggle('lo', on && lv === 1);
-        b.dataset.lv = on ? LV_JP[lv] : '';
-    });
+    // 感度変更は次の描画を待たずに反映。表示を開くだけでは受信の記録を増やさない。
+    if (!prpPov()) for (const btn of document.querySelectorAll('.band-btn')) {
+        const band = btn.dataset.band;
+        showBandSetting(btn, sensorsOn[band] ? sensorLv[band] : 0);
+    }
 }
 // 第21弾: 敵が聴いている帯域 — 性格で本数 (攻撃的・隠れない個体ほど多く聴いて漏らす)。順は 熱→EM→ヒッグス→光学
 const ENEMY_BAND_ORDER = ['heat', 'em', 'higgs', 'optic'];
@@ -9603,7 +9604,7 @@ const PARTS = {
     fcs:       { cat: 'fcs',  name: '火器管制強化',   up: '全兵装の威力+15%', down: '目標を掴んでいる間、照準波で18000u以内の敵に概位置が知れる', f: m => { m.dmgAll *= 1.15; m.fcsLeak = 1; } },
     sonarx:    { cat: 'sen',  name: 'ソナー拡張',     up: '探信の範囲×1.5', down: '探信が聞かれる距離も×1.5', f: m => { m.sonarRange *= 1.5; m.sonarHeard *= 1.5; } },
     anacore:   { cat: 'sen',  name: '解析コア',       up: '演算力+0.5', down: '電磁波+0.08', f: m => { m.ana += 0.5; m.emAdd += 0.08; } },
-    multiband: { cat: 'sen',  name: '多帯域受信機',   up: '2本目以降の帯域の漏れが半分', down: '取り付け枠を2つ使う', w: 2, f: m => { m.leakMul *= 0.5; } },
+    multiband: { cat: 'sen',  name: '多帯域受信機',   up: '通常モードで受信機の漏れが半分', down: '取り付け枠を2つ使う', w: 2, f: m => { m.leakMul *= 0.5; } },
     towed:     { cat: 'sen',  name: '曳航アレイ',     up: '受信距離×1.25', down: '旋回×0.85・航跡×1.2', f: m => { m.rxRange *= 1.25; m.turn *= 0.85; m.wake *= 1.2; } },
     vector:    { cat: 'eng',  name: 'ベクターノズル', up: '航跡×0.6・熱×0.8 (静粛)', down: '最高速×0.9', f: m => { m.wake *= 0.6; m.heat *= 0.8; m.speed *= 0.9; } },
     thruster:  { cat: 'eng',  name: '高出力スラスタ', up: '最高速×1.2・加速×1.3', down: '熱+0.15', f: m => { m.speed *= 1.2; m.accel *= 1.3; m.heatAdd += 0.15; } },
@@ -13783,7 +13784,7 @@ function tryTapSignals(sx, sy, px, py) {
 // AIの評価は「観測した手掛かり」だけから作る (真の正体は使わない)。解析の進みが浅いうちは「種別不明」・進むほど候補と%が出る。
 // 数字の細かさは解析量で変わる (35%未満=20%刻み・60%未満=10%刻み・それ以上=5%刻み)
 const _SL_NAT = { heat: '熱源', em: '電磁波源', optic: '発光体', higgs: '霧の乱れ' };
-function sigListSids() {
+function sigListSids(bearings) {
     const out = [];
     for (const sid in _signalAnalysis) {
         const sa = _signalAnalysis[sid];
@@ -13791,6 +13792,10 @@ function sigListSids() {
         const lo = sa.obs && sa.obs[sa.obs.length - 1];
         if (sid !== lockedSignalId && (!lo || _frameCount - lo.f > TMA_KEEP)) continue;
         out.push(sid);
+    }
+    // 観測直後は解析記録より方位線が先に届くことがある。
+    for (const sid in bearings) {
+        if (!/^X-/.test(sid) && !_srcKnown[sid] && !out.includes(sid)) out.push(sid);
     }
     return out;
 }
@@ -13835,54 +13840,78 @@ function aiAssess(sid) {
     return { txt, apct, hyp, known: true };
 }
 let _slOpen = false;
-function toggleSigList(on) {
-    const el = document.getElementById('sig-list'), btn = document.getElementById('btn-siglist'); if (!el) return;
-    _slOpen = on === undefined ? !_slOpen : !!on;
-    el.classList.toggle('hidden', !_slOpen); btn && btn.classList.toggle('on', _slOpen);
-    if (_slOpen) { const rows = document.getElementById('sl-rows'); if (rows) rows.innerHTML = ''; renderSigList(); }
-    else _sigHint = null;
+function toggleSigList(on = !_slOpen) {
+    toggleSignalPanel(on, 'list');
     sfxUI(_slOpen ? 'ui_panel_open' : 'ui_panel_close');
 }
+window.openSigPanel = () => toggleSigList(true);
+window.syncSigLockedBar = () => { if (_slOpen) renderSigList(); };
 function renderSigList() {
-    const sids = sigListSids();
+    // 敵席にプレイヤーの受信一覧や件数を出さない。
+    const seat = prpPov();
+    const bearings = seat ? {} : currentSignals();
+    const sids = seat ? [] : sigListSids(bearings);
     const n = document.getElementById('siglist-n'), btn = document.getElementById('btn-siglist');
     if (n) n.textContent = sids.length ? String(sids.length) : ''; if (btn) btn.classList.toggle('has', sids.length > 0);
     if (!_slOpen) return;
     const rows = document.getElementById('sl-rows'); if (!rows) return;
-    const sub = document.getElementById('sl-sub'); if (sub) sub.textContent = sids.length + '件 / 演算力 ' + cpTotal().toFixed(1);
+    const sub = document.getElementById('sl-sub'), detail = document.getElementById('sl-detail');
+    const readOnly = !!playReplay || obsOnly();
+    document.getElementById('sl-action').textContent = readOnly ? '観戦中' : 'タップで追跡・解除';
+    if (seat) {
+        sub.textContent = '敵席の観測記録';
+        rows.replaceChildren();
+        detail.textContent = '方位記録 ' + (seat._sa?.obs?.length || 0) + '本　解析 ' + Math.round(anaProgress(seat._sa) * 100) + '%';
+        return;
+    }
+    sub.textContent = sids.length + '件　演算力 ' + cpTotal().toFixed(1);
+    const focus = lockedSignalId && _signalAnalysis[lockedSignalId];
+    detail.textContent = focus ? '追跡 SIG-' + sigNo(lockedSignalId) + '　方位記録 ' + focus.obs.length + '本　基線 ' +
+        Math.round(focus.base || 0) + 'u' + (focus.ping ? '　点観測あり' : '') + (focus.fix?.chi2 > 4 ? '　方位線にずれ' : '') :
+        '方位は最後に観測した向き。聴音局の方位は局が起点。';
     const items = sids.map(sid => { const A = aiAssess(sid); return { sid, A, key: A.known ? (identInfo(sid).p) : 0.5 }; });
     items.sort((a, b) => ((b.sid === lockedSignalId) - (a.sid === lockedSignalId)) || (b.key - a.key) || (b.A.apct - a.A.apct));
+    if (!items.length) {
+        if (!rows.querySelector('.sl-empty')) rows.innerHTML = '<div class="sl-empty">追跡できる信号なし</div>';
+        return;
+    }
     const have = {};
     for (const el of Array.from(rows.children)) { const sid = el.dataset && el.dataset.sid; if (!sid || !items.some(i => i.sid === sid)) el.remove(); else have[sid] = el; }
-    if (!items.length) { if (!rows.querySelector('.sl-empty')) rows.innerHTML = '<div class="sl-empty">いま受信していてロックできる信号はありません</div>'; return; }
-    rows.querySelectorAll('.sl-empty').forEach(e => e.remove());
     items.forEach((it, idx) => {
-        const sid = it.sid, A = it.A, sa = _signalAnalysis[sid], band = sigBandOf(sid);
+        const sid = it.sid, A = it.A, sa = _signalAnalysis[sid], obs = bearings[sid], band = obs?.sensor || sigBandOf(sid);
         let el = have[sid];
         if (!el) {
-            el = document.createElement('div'); el.className = 'sl-row'; el.dataset.sid = sid;
-            el.innerHTML = '<div class="sl-sw"></div><div class="sl-main"><div class="sl-l1"><b></b><i></i><em></em></div><div class="sl-ai"></div></div><div class="sl-pc"></div>';
+            el = document.createElement('button'); el.type = 'button'; el.className = 'sl-row'; el.dataset.sid = sid;
+            el.innerHTML = '<span><span class="sl-l1"><b></b><i></i><em></em></span><span class="sl-info"></span><span class="sl-ai"></span></span><span class="sl-pc"><b></b><small>解析</small></span>';
             el.addEventListener('pointerenter', () => { _sigHint = { sid, t: Date.now() }; });
             el.addEventListener('pointerleave', () => { if (_sigHint && _sigHint.sid === sid) _sigHint = null; });
-            el.addEventListener('click', () => { sfx('ui_tag_tap'); if (sid === lockedSignalId) clearLockTarget(); else lockSignalTarget(sid); if (typeof window.syncSigLockedBar === 'function') window.syncSigLockedBar(); renderSigList(); });
+            el.addEventListener('click', () => {
+                if (playReplay || obsOnly()) return;
+                sfx('ui_tag_tap');
+                if (sid === lockedSignalId) clearLockTarget(); else lockSignalTarget(sid);
+                renderSigList();
+            });
         }
-        const col = sigColor(sid), locked = sid === lockedSignalId, te = sa && sa.fix ? trackEstimate(sa, 0) : null;
-        el.classList.toggle('lk', locked); el.classList.toggle('gate', !!(sa && sa._gate));
+        const locked = sid === lockedSignalId, te = sa?.fix ? trackEstimate(sa, 0) : null;
+        el.disabled = readOnly;
+        el.classList.toggle('lk', locked); el.setAttribute('aria-pressed', String(locked));
+        el.dataset.band = band || '';
         el.style.setProperty('--p', A.apct + '%');
-        el.firstChild.style.background = col;
         const l1 = el.querySelector('.sl-l1');
         l1.children[0].textContent = (locked ? '▶ ' : '') + 'SIG-' + sigNo(sid);
-        l1.children[1].textContent = band ? _RX_WORD[band] : ''; l1.children[1].style.color = band ? ({ heat: '#ffa03c', optic: '#3cffb4', em: '#e664ff', higgs: '#3cf0ff' })[band] : '';
+        l1.children[1].textContent = (obs?.relay ? '局・' : '') + (BAND_JP[band] || '');
         l1.children[2].textContent = te ? fmtDist(Math.hypot(te.x - player.x, te.y - player.y)) + 'u ±' + fmtDist(te.r) : '方位のみ';
-        const ai = el.querySelector('.sl-ai'); ai.textContent = 'AI: ' + A.txt; ai.classList.toggle('dim', !A.known);
-        el.querySelector('.sl-pc').innerHTML = A.apct + '%<small>解析</small>';
+        const angle = obs && Number.isFinite(obs.bearingDeg) ? Math.round(obs.bearingDeg + 360) % 360 : null;
+        const arc = angle == null ? '方位の記録' : String(angle).padStart(3,'0') + '° ±' + Math.round(obs.halfWidthDeg || 0) + '°';
+        el.querySelector('.sl-info').textContent = arc + '　' + (sa?.obs.length || 0) + '本' +
+            (Number.isFinite(obs?.strength) ? '　強度 ' + Math.round(obs.strength * 100) : '') + (sa?._gate ? '　解析停滞' : '');
+        const ai = el.querySelector('.sl-ai'); ai.textContent = A.txt; ai.classList.toggle('dim', !A.known);
+        el.querySelector('.sl-pc b').textContent = A.apct + '%';
         if (rows.children[idx] !== el) rows.insertBefore(el, rows.children[idx] || null);
     });
 }
 (() => {
-    const b = document.getElementById('btn-siglist'), c = document.getElementById('sl-close');
-    if (b) b.addEventListener('click', e => { e.stopPropagation(); toggleSigList(); });
-    if (c) c.addEventListener('click', e => { e.stopPropagation(); toggleSigList(false); });
+    document.getElementById('btn-siglist')?.addEventListener('click', e => { e.stopPropagation(); toggleSigList(); });
 })();
 // タップ位置の近くに受信ブリップがあればその信号を追跡する。処理したら true
 function tryTapBlip(sx, sy) {
@@ -20335,7 +20364,7 @@ var SKILL_EXTRA = [
     { id: 'gt_stall', g: '動き方', jp: '索敵行 (長く気配が無い時の巡回)', desc: '拠点の脇の霧で止まって見張りながら、相手が来そうな所を巡る' },
     { id: 'gt_press', g: '動き方', jp: '見失っても詰める', desc: '見失った相手を最後の位置から追い、ソナーを打って捜す' },
     { id: 'en_swap', g: '動き方', jp: 'エンジンの切替え', desc: '場面 (捜索/接近/退く) と霧の濃さでエンジンを替える (10秒の惰性が出る)' },
-    { id: 'se_hi', g: '動き方', jp: '捜索中だけ感度を上げる', desc: '何も聞こえない間、先頭の帯域の感度を強にする (代わりに自分の漏れも増える)' },
+    { id: 'se_hi', g: '動き方', jp: '捜索中だけ感度を上げる', desc: '未受信の間は先頭の帯域を強にする。方位誤差が増え、通常モードでは受信機の漏れも増える' },
     { id: 'dr_scout', g: 'ドローン', jp: '哨戒機を出す', desc: '気配が無い間や拠点の見張りに哨戒機を出す (動く聴音局・探信)' },
     { id: 'dr_ftr', g: 'ドローン', jp: '戦闘機を出す', desc: '相手を掴んだ時や戦略で戦闘機を出して攻めさせる' },
     { id: 'dr_turret', g: 'ドローン', jp: '砲台を据える', desc: '敵を掴んだ時・罠・Tech建造の前に砲台を据える' },
@@ -23172,16 +23201,8 @@ function prpEnemyHud() {
     const e = prpPov(); if (!e) return;
     const now = _frameCount, lv = e._rxLv || {}, on = e._rxOn || [];
     prpSeatSounds(e);
-    // 左: 帯域バー (太=敵が受けた自艦の信号 / 斜線=敵が出している信号)
-    _ensureBandEls();
-    for (const b of BANDS) {
-        const el = _bandEls[b]; if (!el) continue;
-        const w = Math.round(Math.min(1, lv[b] || 0) * 100), tw = Math.round(Math.min(1, (sigPeak(e, b) || 0) * 0.5 / sensorConfig[b].threshold) * 100);
-        if (el.w !== w) { el.w = w; el.fill.style.height = w + '%'; }
-        if (el.tx && el.t !== tw) { el.t = tw; el.tx.style.height = tw + '%'; }
-        const isOn = on.includes(b), l = (e._lv && e._lv[b]) || 2, k = (isOn ? 1 : 0) + ':' + l + ':' + (w >= 50 ? 1 : 0) + ':' + (tw >= 50 ? 1 : 0);
-        if (el._pk !== k) { el._pk = k; el.btn.classList.toggle('tuned', isOn); el.btn.classList.toggle('off', !isOn); el.btn.classList.toggle('hi', isOn && l === 3); el.btn.classList.toggle('lo', isOn && l === 1); el.btn.classList.toggle('leak', false); el.btn.dataset.lv = isOn ? LV_JP[l] : ''; el.hot = w >= 50; el.btn.classList.toggle('hot', el.hot); el.txHi = tw >= 50; el.btn.classList.toggle('tx-hi', el.txHi); }
-    }
+    paintBands(e, lv, on, e._lv || {});
+    _syncAiBtn(false, e.gen || GEN_FOCUS.balance);
     if ((_rfc & 7) !== 0) return;
     const set = (id, v, prop) => { const x = document.getElementById(id); if (x && x['_pv' + (prop || '')] !== v) { x['_pv' + (prop || '')] = v; if (prop === 'w') x.style.width = v; else x.textContent = v; } };
     // 下: 耐久・演算力・速度
@@ -23231,7 +23252,12 @@ function enemyAiAdvice(e, o) {
 }
 // 自機の席に戻す: いつもの更新が描き直すようにキャッシュを捨てる
 function prpRestoreHud() {
-    for (const b of BANDS) { const el = _bandEls[b]; if (el) { el.w = -1; el.t = -1; el.hot = null; el.txHi = null; el._pk = null; } }
+    _syncAiBtn(true);
+    const seat = prpPov();
+    if (seat) paintBands(seat, seat._rxLv || {}, seat._rxOn || [], seat._lv || {});
+    else if (player) paintBands(player, rxLevels(true), sensorOrder, sensorLv);
+    renderSigList();
+    updateSignalPanel();
     if (typeof _syncBandUI === 'function') _syncBandUI();
     _hudCache.expo = null; _hudCache.ammo = null; _xoState = null; _ssKey = null;
     { const tv = document.getElementById('ss-time-val'); if (tv) tv._s = -1; const hp = document.getElementById('hud-parts'); if (hp) hp._pv = undefined; if (typeof _updatePartsChip === 'function') _updatePartsChip(); }
@@ -24494,7 +24520,7 @@ function _comPilotStep0() {
         const _srch = !contact && !(c.heardBandF !== undefined && now - c.heardBandF < 1800), _wantHi = comWantsHi(P, _srch);
         let _chg = false;
         for (const b of BANDS) { const want = _wantHi && b === sensorOrder[0] ? 3 : 2; if (sensorsOn[b] && sensorLv[b] !== want) { setBandLevel(b, want, true); _chg = true; } }
-        if (_chg) comThink('p', 'gain', '感度 → ' + (_wantHi ? (BAND_JP[sensorOrder[0]] || sensorOrder[0]) + 'を強 (捜索・受信距離×' + HI_RANGE + '・漏れ+1本分)' : '中 (聞こえた/隠れる — 漏らさない)'));
+        if (_chg) comThink('p', 'gain', '感度 → ' + (_wantHi ? (BAND_JP[sensorOrder[0]] || sensorOrder[0]) + 'を強 (捜索・受信距離×' + HI_RANGE + '・方位誤差×' + HI_NOISE + ')' : '中 (聞こえた/隠れる — 方位誤差を戻す)'));
     }
     // 第41弾: 追跡する信号の乗り換えは方針どおり — 追跡を始めて commitSec 秒は、もっと艦影らしい信号 (switchMargin 以上) でなければ変えない
     {
@@ -25638,10 +25664,10 @@ function xoEvaluate() {
     // 第31弾: 監視網の円 (自分のノード/コロニーの近くで強いシグネチャ)
     { let z = null; for (const q of sigZones) if (q.side === 'p' && (!z || q.life > z.life)) z = q;
       if (z) return { tone: 'go', text: '監視網の円 SIG-' + sigNo(z.sid) + ' (方位' + compassDeg(Math.atan2(z.y - player.y, z.x - player.x)) + '° ' + Math.round(Math.hypot(z.x - player.x, z.y - player.y) / 100) * 100 + 'u) — 円の中のどこかで強いシグネチャ' }; }
-    if (!sensorOrder.length) { const rxa0 = rxLevels(true); const hot = BANDS.filter(b => rxa0[b] >= 0.5).map(b => BAND_JP[b] || b).join('・'); return { tone: 'info', text: '全帯域OFF — 何も聴こえない代わりに自艦は漏らさない' + (hot ? ' (' + hot + 'に反応あり — 帯域バーをタップで聴ける)' : ' (聴く帯域をONにしないと相手に気付けない)') }; } // 第44弾
+    if (!sensorOrder.length) { const rxa0 = rxLevels(true); const hot = BANDS.filter(b => rxa0[b] > 0.5).map(b => BAND_JP[b] || b).join('・'); return { tone: 'info', text: '全帯域OFF — 受信強度のみ表示' + (hot ? ' (' + hot + 'に反応あり — 帯域バーをタップで聴ける)' : ' (方位を取るには帯域をタップ)') }; } // 第44弾
     // 第31弾 (オーナー): OFFの帯域に反応 → ONにすれば方位が取れる
-    { const rxa = rxLevels(true); let ob = null; for (const b of BANDS) if (!sensorsOn[b] && rxa[b] >= 0.5 && (!ob || rxa[b] > rxa[ob])) ob = b;
-      if (ob) return { tone: 'info', text: 'OFFの' + (BAND_JP[ob] || ob) + '帯に反応 — ONにすれば方位が取れる (2本目以降は自艦も漏れる)' }; }
+    { const rxa = rxLevels(true); let ob = null; for (const b of BANDS) if (!sensorsOn[b] && rxa[b] > 0.5 && (!ob || rxa[b] > rxa[ob])) ob = b;
+      if (ob) return { tone: 'info', text: 'OFFの' + (BAND_JP[ob] || ob) + '帯に反応 — タップで同調' + (coreMode ? '' : ' (受信機の漏れが増える)') }; }
     // 第42弾: エンジンの使い分け — 今の場面と周りの霧で、標準の性格の見積もりが今のエンジンよりはっきり良ければ8秒だけ言う (90秒に1回・実行ボタンなし)
     { const ea = xoEngineAdvice(); if (ea) return { tone: 'info', text: ea }; }
     // 9) 第20弾: 手掛かりが無い → 情報の取れる所を勧める (司令部情報は撤去)
@@ -25659,7 +25685,7 @@ function xoEvaluate() {
     // 10) 何も無い
     const anyRx = BANDS.some(k => rx[k] > 0.15);
     if (anyRx) return { tone: 'info', text: '微弱な反応 — まだ方位は取れない。接近せよ' };
-    return { tone: 'idle', text: '静寂 — 受信機に反応なし。' + (sensorOrder.length < 4 ? '聴く帯域を増やせば拾えるかも (2本目から漏れる) / ' : '') + 'ソナーは位置を晒す', act: { label: 'ソナー', fn: fireOmniSonar } };
+    return { tone: 'idle', text: '静寂 — 受信機に反応なし。' + (sensorOrder.length < 4 ? (coreMode ? '聴く帯域を増やせば拾えるかも / ' : '帯域を増やすと受信機の漏れも増える / ') : '') + 'ソナーは位置を晒す', act: { label: 'ソナー', fn: fireOmniSonar } };
 }
 
 // 第20弾: 手掛かりが無い時に情報の取れる所 — 遭難信号 (敵も来る) / 未ハックのコロニー (敵艦の方位線が1本入る) / 自分のものでないノード (聴音局)
@@ -25721,17 +25747,85 @@ function xoInfoSource() {
 
 // ── 戦術ストリップ(XOバー+バンドチューナー)の描画同期 — DOM更新は値が変わった時だけ (GC/レイアウト抑制) ──
 let _xoState = null, _xoAct = null;
+// 第263弾。両席で同じ目盛りを使用。受信は方位の基準が中央、自艦は最大放射が右端。
 const _bandEls = {};
-// 帯域バーの要素は、これまで updateTacStrip が最初に呼ばれた時に作っていた。リプレイの敵の席は updateTacStrip を止める (敵の値を prpEnemyHud が入れる) ので、
-// 敵の席から始めると要素が作られず、受信バーが一度も動かなかった (オーナー報告「何のシグネチャも受信していない」) → 作る処理を分け、敵の席でも呼ぶ
-function _ensureBandEls() {
+let _bandShip = null;
+function showBandSetting(btn, lv) {
+    const label = LV_JP[lv] || 'OFF';
+    if (btn.dataset.lv === label) return;
+    const b = btn.dataset.band;
+    btn.dataset.lv = label;
+    btn.classList.toggle('tuned', !!lv);
+    btn.classList.toggle('off', !lv);
+    btn.querySelector('b').textContent = label;
+    btn.title = SENSOR_INFO[b].name + '　' + label + (lv ? '　受信距離×' + LV_RANGE[lv] : '') +
+        (lv === 3 ? '　方位誤差×' + HI_NOISE : '') + '　タップで OFF → 弱 → 中 → 強';
+    btn.setAttribute('aria-label', btn.title);
+}
+function paintBands(ship, rx, on, levels) {
+    _bandShip = ship;
     for (const b of BANDS) {
-        if (_bandEls[b]) continue;
-        const btn = document.querySelector(`.band-btn[data-band="${b}"]`); if (!btn) continue;
-        _bandEls[b] = { btn, fill: btn.querySelector('.bt-fill'), tx: btn.querySelector('.bt-tx-fill'), nz: btn.querySelector('.bt-noise'), w: -1, t: -1, n: -1, hot: null, txHi: null };
+        let el = _bandEls[b];
+        if (!el) {
+            const btn = document.querySelector('.band-btn[data-band="' + b + '"]');
+            if (!btn) continue;
+            el = _bandEls[b] = { btn, fill: btn.querySelector('.bt-bar i'), tx: btn.querySelector('.bt-tx i'),
+                peak: btn.querySelector('.bt-tx em'), flag: btn.querySelector('small') };
+        }
+        const lv = on.includes(b) ? levels[b] || 2 : 0;
+        el.lv = lv; el.rx = rx[b] || 0;
+        showBandSetting(el.btn, lv);
+        const value = el.rx, hot = value > 0.5;
+        const w = Math.min(100, Math.round(value * 100)), t = Math.round((sensorConfig[b].sig(ship) || 0) * 100);
+        const peak = Math.round(sigPeak(ship, b) * 100);
+        if (el.w !== w) { el.fill.style.width = w + '%'; el.w = w; }
+        if (el.t !== t) { el.tx.style.width = t + '%'; el.t = t; }
+        if (el.p !== peak) { el.peak.style.left = peak + '%'; el.p = peak; }
+        const state = !hot ? '' : lv ? '◆' : '◇';
+        if (state !== el.state) {
+            el.btn.classList.toggle('hot', hot);
+            el.flag.textContent = el.state = state;
+        }
     }
 }
-// 被探知状態 (上帯チップ)。静粛/デブリ擬態は同じチップに併記 (旧: フィールド上の文字列)
+function showReception(ship) {
+    const enemy = ship !== player;
+    if (_bandShip !== ship) {
+        if (enemy) paintBands(ship, ship._rxLv || {}, ship._rxOn || [], ship._lv || {});
+        else paintBands(ship, rxLevels(true), sensorOrder, sensorLv);
+    }
+    document.getElementById('sig-rx-source').textContent = enemy ? '敵席・直近の受信' : '未識別信号・白線が基準';
+    const off = [];
+    let html = '';
+    for (const b of BANDS) {
+        const {lv, rx: value} = _bandEls[b], hot = value > 0.5;
+        if (hot && !lv) off.push(BAND_JP[b]);
+        const ratio = hot && value < 0.5025 ? '＞1.00' : (value * 2).toFixed(2);
+        const status = !lv ? (hot ? '未同調' : 'OFF') : hot ? '基準超' : '基準以下';
+        html += '<div class="rx-line" data-band="' + b + '"><b>' + BAND_JP[b] + '</b><span>' + (LV_JP[lv] || 'OFF') +
+            '</span><span class="rx-scale"><i style="width:' + Math.min(100, value * 100) +
+            '%"></i></span><strong>' + ratio + '倍</strong><em>' + status + '</em></div>';
+    }
+    const root = document.getElementById('sig-channels');
+    if (root._last !== html) { root.innerHTML = html; root._last = html; }
+    const note = [];
+    if (off.length) note.push(off.join('・') + 'はOFF。方位を取るには同調。');
+    if (ship._sysSensorTimer > 0 || ship._daze > 0) note.push('センサーの受信距離が低下中。');
+    if (getStormIntensity(ship.x, ship.y) > 0) note.push('磁気嵐で全帯域の受信距離が低下。');
+    if (getDebrisIntensity(ship.x, ship.y) > 0) note.push('岩石帯で光学の感度が低下。');
+    if (getWreckIntensity(ship.x, ship.y) > 0) note.push('残骸帯で方位の誤差が増加。');
+    if (coreMode) {
+        const wake = coreTraceReport(ship);
+        if (wake) note.push(wake);
+        note.push('コア試作では受信機の漏れなし。');
+    } else {
+        const leak = BANDS.filter(b => (enemy ? ship._signalInput.leak?.[b] : sensorLeak(b)) > 0);
+        note.push('受信機の漏れ' + (leak.length ? '　' + leak.map(b => BAND_JP[b]).join('・') : 'なし'));
+    }
+    const info = document.getElementById('sig-rx-note'), text = note.join(' ');
+    if (info.textContent !== text) info.textContent = text;
+    document.getElementById('sig-gain').textContent = '感度「強」　距離 ×' + LV_RANGE[3] + '　方位誤差 ×' + HI_NOISE;
+}
 // 各段階の差を開いた時だけ集計。乱数・履歴・相手の状態を一切読まない。
 function signalAudit(ship) {
     const rows = [], prev = { heat: 0, optic: 0, em: 0, higgs: 0 };
@@ -25746,13 +25840,15 @@ function updateSignalPanel() {
     if (!panel || panel.hidden) return;
     const ship = prpPov() || player;
     if (!ship?._signalInput || ship.hp <= 0) { toggleSignalPanel(false); return; }
+    if (_slOpen) return; // 一覧は renderSigList の周期で更新
+    if (panel.dataset.page === 'rx') { showReception(ship); return; }
     const { total, rows } = signalAudit(ship);
     const row = (label, vs) => '<tr><td>' + label + '</td>' + vs.map(v => {
         const n = Math.abs(v) * 100;
         const value = !n ? '·' : n < 0.1 ? '&lt;0.1' : String(Math.round(n * 10) / 10);
         return '<td class="' + (v < 0 ? 'cut' : !n ? 'zero' : '') + '">' + (v < 0 ? '−' : '') + value + '</td>';
     }).join('') + '</tr>';
-    let html = '<table><thead><tr><th>発生源</th><th>熱</th><th>光</th><th>EM</th><th>HGS</th></tr></thead><tbody>' +
+    let html = '<table><thead><tr><th>発生源</th><th data-band="heat">熱</th><th data-band="optic">光</th><th data-band="em">EM</th><th data-band="higgs">HGS</th></tr></thead><tbody>' +
         row('合計', BANDS.map(b => total[b])) + rows.map(r => row(r.label, r.delta)).join('') + '</tbody></table>';
     const masked = BANDS.filter(b => terrainMasked(ship.x, ship.y, b));
     if (masked.length) html += '<p>背景に紛れる帯域　' + masked.map(b => BAND_JP[b]).join('・') + '</p>';
@@ -25764,14 +25860,35 @@ function updateSignalPanel() {
     const body = document.getElementById('sig-audit-body');
     if (html !== body._last) { body.innerHTML = html; body._last = html; }
 }
-function toggleSignalPanel(open) {
+function toggleSignalPanel(open, page = 'tx') {
     const panel = document.getElementById('sig-audit');
     if (!panel) return;
+    if (panel.hidden || panel.dataset.page !== page) panel.scrollTop = 0;
     panel.hidden = !open;
-    document.getElementById('hud-expo')?.setAttribute('aria-expanded', String(open));
+    panel.dataset.page = page;
+    _slOpen = open && page === 'list';
+    if (!_slOpen) _sigHint = null;
+    const list = document.getElementById('btn-siglist');
+    list?.classList.toggle('on', _slOpen);
+    for (const btn of panel.querySelectorAll('[data-page]')) {
+        const active = btn.dataset.page === page;
+        btn.setAttribute('aria-pressed', String(active));
+        document.getElementById('sig-' + btn.dataset.page).hidden = !active;
+    }
+    document.getElementById('hud-expo')?.setAttribute('aria-expanded', String(open && page === 'tx'));
+    document.getElementById('band-legend')?.setAttribute('aria-expanded', String(open && page === 'rx'));
+    list?.setAttribute('aria-expanded', String(_slOpen));
+    if (_slOpen) renderSigList();
     if (open) updateSignalPanel();
 }
-document.getElementById('hud-expo')?.addEventListener('click', () => toggleSignalPanel(document.getElementById('sig-audit').hidden));
+for (const [id, page] of [['hud-expo','tx'], ['band-legend','rx']]) {
+    document.getElementById(id)?.addEventListener('click', () => {
+        const panel = document.getElementById('sig-audit');
+        toggleSignalPanel(panel.hidden || panel.dataset.page !== page, page);
+    });
+}
+document.querySelectorAll('#sig-audit [data-page]').forEach(btn =>
+    btn.addEventListener('click', () => toggleSignalPanel(true, btn.dataset.page)));
 document.getElementById('sig-audit-close')?.addEventListener('click', () => toggleSignalPanel(false));
 function _updateExpoChip() {
     const exL = playerExposureLevel;
@@ -25795,27 +25912,7 @@ function updateTacStrip() {
     if (!player) return;
     if (playReplay && prpPov()) return; // 第89弾: リプレイの敵の席では、いつもの画面に敵の値を出す (prpEnemyHud)
     _syncAiBtn(); // 第59弾
-    // 4帯域ミキサー: 太=受信レベル (0.5の刻み=同調すれば方位が取れる) / 細=自艦の放射
-    // 自艦側は「受信機の半分の距離にいる敵が、その帯域で方位を取れるか」を同じ0.5基準で表す (対称)
-    const rx = rxLevels(true); // 第31弾: OFFの帯域もバーは動く
-    for (const b of BANDS) {
-        let el = _bandEls[b];
-        if (!el) {
-            const btn = document.querySelector(`.band-btn[data-band="${b}"]`);
-            if (!btn) continue;
-            el = _bandEls[b] = { btn, fill: btn.querySelector('.bt-fill'), tx: btn.querySelector('.bt-tx-fill'), nz: btn.querySelector('.bt-noise'), w: -1, t: -1, n: -1, hot: null, txHi: null };
-        }
-        const w = Math.round(Math.min(1, rx[b]) * 100);
-        if (w !== el.w) { el.w = w; el.fill.style.height = w + '%'; }
-        const hot = rx[b] >= 0.5;
-        if (hot !== el.hot) { el.hot = hot; el.btn.classList.toggle('hot', hot); }
-        const sc = sensorConfig[b];
-        const txv = Math.min(1, sigPeak(player, b) * 0.5 / sc.threshold);
-        const tw = Math.round(txv * 100);
-        if (tw !== el.t && el.tx) { el.t = tw; el.tx.style.height = tw + '%'; }
-        const txHi = txv >= 0.5;
-        if (txHi !== el.txHi) { el.txHi = txHi; el.btn.classList.toggle('tx-hi', txHi); }
-    }
+    paintBands(player, rxLevels(true), sensorOrder, sensorLv);
     _updateExpoChip();
     // 第39弾 (オーナー): 副長 → AI。AIの配分で助言の頻度と細かさが変わる (均等=1秒ごと・方位5°/距離500u刻み / 解析重視=0.4秒ごと・そのままの数字)
     const _aiF = Math.max(0, Math.min(1, genAlloc.ai / 100));
@@ -25887,7 +25984,13 @@ function _updateCargoBadges() {
 }
 // 戦術ストリップの入力
 (() => {
-    document.querySelectorAll('.band-btn').forEach(b => b.addEventListener('click', (e) => { e.stopPropagation(); toggleBand(b.dataset.band); })); // 第21弾: ON/OFF
+    document.querySelectorAll('.band-btn').forEach(b => b.addEventListener('click', e => {
+        e.stopPropagation();
+        if (!player || playReplay || obsOnly()) return;
+        toggleBand(b.dataset.band);
+        paintBands(player, rxLevels(true), sensorOrder, sensorLv);
+        updateSignalPanel();
+    }));
     const xa = document.getElementById('xo-act');
     if (xa) xa.addEventListener('click', (e) => { e.stopPropagation(); if (_xoAct) { const fn = _xoAct; _xoState = null; fn(); } });
     const rc = document.getElementById('recenter-chip');
@@ -26589,7 +26692,7 @@ function renderWorld() {
         if (_rfc % 10 === 0) updateEnvInfo();
         if (_rfc % 8 === 0) { updateTacStrip(); updateSignalPanel(); _syncEscBtn(); } // 第200弾: 緊急離脱ボタン
         if (_rfc % 20 === 0) updateLandmarkBanner();
-        if (_rfc % 12 === 0 && !_pov) renderSigList(); // 第167弾: 信号一覧
+        if (_rfc % 12 === 0) renderSigList(); // 第167弾: 信号一覧
 
         // FPS表示 (デバッグ用) — 左下コーナー・コンソール上方
         { // 第89弾 (オーナー): FPSは上帯のAIの助言の右端 (地図を広く)
