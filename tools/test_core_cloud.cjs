@@ -9,7 +9,7 @@ const { chromium } = require('playwright');
         p.on('pageerror', e => errors.push(e.message));
         await p.addInitScript(() => { window.requestAnimationFrame = () => 0; });
         await p.goto((process.env.TEST_BASE_URL || 'http://127.0.0.1:8099') + '/prototype/index.html');
-        const result = await p.evaluate(() => {
+        const result = await p.evaluate(async () => {
             const check = (cond, message) => { if (!cond) throw Error(message); };
             localStorage.setItem('darkEchoBriefed', '1');
             comCfg = { ...comDefaultCfg(), ship: 'assault', enemy: 'assault', mode: 'core',
@@ -28,6 +28,53 @@ const { chromium } = require('playwright');
             delete player._coreHull; delete e._coreHull;
             player._sigPk = dark; e._sigPk = bright;
             higgsGrowth = 0; higgsGrid.fill(0);
+            // 第264弾。まず実際の抽選結果。以下の独立した場面では地形を明示する。
+            check(debrisField.length===4 && wreckField.length===2 && coreSolids.length>0, '岩石4・残骸2');
+            const realBelts = [debrisField, wreckField];
+            const bank = {x:x+2000,y,r:1000,density:0.85,st:[{x:x+2000,y,s:1600}]};
+            const cameraBefore = {...camera};
+            camera.zoom = .05;
+            camera.x=x-370/camera.zoom;
+            camera.y=y-185/camera.zoom;
+            const testCanvas=document.createElement('canvas');
+            testCanvas.width=844; testCanvas.height=390;
+            const pen=testCanvas.getContext('2d',{willReadFrequently:true});
+            const pixel=(x,y)=>[...pen.getImageData(x,y,1,1).data].join(',');
+            const paint=()=>{
+                _frameCount++;
+                pen.fillStyle='#ff1199';pen.fillRect(0,0,844,390);
+                drawFogOfWar(pen);
+            };
+            for(const kind of ['rock','wreck']) {
+                debrisField=kind==='rock'?[bank]:[];
+                wreckField=kind==='wreck'?[bank]:[];
+                indexCoreSolids();
+                check(!coreSightPair(e,5000,0)&&!e._coreSees,kind+' 双方向の視線遮断');
+                check(!coreFlashVisible(e,player,5000,0)&&!coreFlashVisible(player,e,5000,0),kind+' 発光の遮断');
+                check(coreLightRays(player)[0]<2000 && coreLightRays(player)[48]===12000,kind+' 片側の影');
+                paint();
+                check(pixel(620,185)==='0,0,0,255' && pixel(320,185)!=='0,0,0,255',kind+' 影だけ黒');
+                player.y=e.y=y+1000;
+                check(coreSightPair(e,5000,0) && !e._coreSees && coreLightRays(player)[0]===12000,kind+' 横に動いて視線が通る');
+                player.y=e.y=y;
+            }
+            debrisField=[];wreckField=[];indexCoreSolids();
+            higgsGrid.fill(.3);paint();
+            check(pixel(620,185)==='0,0,0,255','長い雲の先は黒');
+            higgsGrid.fill(0);
+            player.x=MAP_CX+MAP_RADIUS-1000;
+            camera.x=player.x-370/camera.zoom;
+            paint();
+            check(pixel(500,185)==='0,0,0,255' && pixel(320,185)!=='0,0,0,255','円の外は黒');
+            player.x=x;
+            Object.assign(camera,cameraBefore);
+            enterMapMode();
+            const pad=uiInsets(), r=MAP_RADIUS*camera.zoom, center=worldToScreen(MAP_CX,MAP_CY);
+            check(center.sx-r>pad.left && center.sx+r<cssW-pad.right &&
+                center.sy-r>pad.top && center.sy+r<cssH,'全体図の円が画面に収まる');
+            exitMapMode();
+            check(camera.zoom===cameraBefore.zoom,'全体図から復帰');
+            // 雲単体の試験。シード501では中央の視線に地形が重なる。
             check(coreSightPair(e, 5000, 0) && !e._coreSees, '暗い艦が先に発見');
             player._sigPk = bright; e._sigPk = dark;
             check(!coreSightPair(e, 5000, 0) && e._coreSees, '陣営を逆転');
@@ -150,6 +197,30 @@ const { chromium } = require('playwright');
             check(document.querySelector('.cs-trace')?.textContent.includes('西 → 東'), '解析結果HUD');
             _frameCount += TRAIL_LIFE.heat + WAKE_SAMPLE;
             check(!coreTraceHint(player), '手掛かりの失効');
+            [debrisField,wreckField]=realBelts;indexCoreSolids();
+            const oldRng=_simRng;
+            const skies=new Set();
+            const drawImage=pen.drawImage.bind(pen);
+            let skyRect;
+            pen.drawImage=(img,...args)=>{
+                if(img===matchSky.image) skyRect=args;
+                drawImage(img,...args);
+            };
+            for(const seed of [501,502,503,501]){
+                selectMatchSky(seed);await matchSky.image.decode();
+                check(matchSky.image.naturalWidth>0,'遠景の読込');
+                skyRect=null;
+                drawMatchSky(pen);
+                const [sx,sy,sw,sh]=skyRect;
+                check(Math.abs(sw/sh-matchSky.image.naturalWidth/matchSky.image.naturalHeight)<1e-8,'天体の縦横比');
+                check(sx<=pad.left+.01 && sy<=pad.top+.01 && sx+sw>=cssW-pad.right-.01 && sy+sh>=cssH-.01,'遠景の四隅');
+                enterMapMode();
+                drawMatchSky(pen);
+                check(skyRect.join() === [sx,sy,sw,sh].join(), '全体図でも天体を伸縮しない');
+                exitMapMode();
+                skies.add(matchSky.key);
+            }
+            check(skies.size===3 && matchSky.key===[...skies][0] && _simRng===oldRng,'3背景と同シードの再現');
             const bench = h => {
                 higgsGrid.fill(h);
                 const t = performance.now();

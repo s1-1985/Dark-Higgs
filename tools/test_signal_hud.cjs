@@ -40,6 +40,16 @@ const assert = require('node:assert/strict');
             const btn=await p.locator(heat).boundingBox();
             console.log(width,height,mode,'band',btn.width,btn.height);
             assert.ok(btn.width>=90 && btn.height>=30);
+            if (mode==='core') {
+                const before=await p.evaluate(()=>camera.zoom);
+                await tap('#zoom-fab');
+                await tap('#zoom-fit');
+                assert.equal(await p.evaluate(()=>mapMode),true);
+                assert.equal(await p.locator('#zoom-fit').innerText(),'戻る');
+                await tap('#zoom-fit');
+                assert.equal(await p.evaluate(()=>camera.zoom),before);
+                assert.equal(await p.evaluate(()=>mapMode),false);
+            } else assert.equal(await p.locator('#zoom-fit').isVisible(),false);
             const initial=await setting();
             await tap(heat);
             assert.equal(await setting(),initial,'observer input');

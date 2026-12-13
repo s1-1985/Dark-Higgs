@@ -1,10 +1,10 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),cp=require('node:child_process');
 const game=fs.readFileSync('prototype/game.js','utf8');
-const base=cp.execFileSync('git',['show','dbaba2128ca6674a8999145b8cfc7bb200e6fc16:prototype/game.js'],{encoding:'utf8',maxBuffer:5e6});
+const base=cp.execFileSync('git',['show','495176747a66eea614d6308f429b2b4d2c3e72d5:prototype/game.js'],{encoding:'utf8',maxBuffer:5e6});
 function fragment(s,a,b){const i=s.indexOf(a),j=s.indexOf(b,i+1);assert(i>=0&&j>i);return s.slice(i,j)}
-// Display integration must not modify the authoritative step or the enemy visibility gate.
+// 第263弾（PR #364）との差分は、コアで発砲光だけを見た場合に艦影を描かない変更のみ。
 assert.equal(fragment(game,'function stepWorld(', 'let _rfc ='),fragment(base,'function stepWorld(', 'let _rfc ='));
-assert.equal(fragment(game,'    draw(ctx) {\n        // 第16弾: 敵の艦影', '    drawSensorTrace('),fragment(base,'    draw(ctx) {\n        // 第16弾: 敵の艦影','    drawSensorTrace('));
+assert.equal(fragment(game,'    draw(ctx) {\n        // 第16弾: 敵の艦影', '    drawSensorTrace('),fragment(base,'    draw(ctx) {\n        // 第16弾: 敵の艦影','    drawSensorTrace(').replace('this.inVision || this.fireFlashTimer > 0 || this._dying','this.inVision || (!coreMode && this.fireFlashTimer > 0) || this._dying'));
 const sandbox={window:{},document:{getElementById:()=>null},console:{warn(){}}};vm.createContext(sandbox);vm.runInContext(fs.readFileSync('prototype/view3d.js','utf8'),sandbox);
 assert.equal(sandbox.window.Experimental3D.isActive(),false,'2D must remain the startup default');
 let active=false;const camera={x:1234,y:5678,zoom:.08};const rect={left:7,top:9,width:844,height:390};
@@ -33,4 +33,4 @@ handlers.pointerdown(event());handlers.pointercancel();handlers.pointerup(event(
 handlers.pointerdown(event());handlers.pointerdown(event(10,10,{isPrimary:false,pointerId:2}));handlers.pointerup(event());assert.equal(toggles,1);
 handlers.keydown(event(0,0,{key:'Enter'}));assert.equal(toggles,2);
 assert.equal(JSON.stringify(camera),saved,'radar interactions must not move camera or change zoom');
-console.log('PASS: original simulation and visibility gate unchanged; 2D default; projection/picking/pan/radar across 3 sizes × 3 zooms × 2 modes; radar tap/drag/cancel/multitouch/keyboard.');
+console.log('PASS: stepWorld unchanged since #364 and core flash gate checked; 2D default; projection/picking/pan/radar across 3 sizes × 3 zooms × 2 modes; radar tap/drag/cancel/multitouch/keyboard.');

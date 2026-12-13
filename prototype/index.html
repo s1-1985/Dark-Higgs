@@ -14,7 +14,7 @@
     <link rel="manifest" href="manifest.webmanifest?v=165">
     <meta name="theme-color" content="#020a06">
     <!-- ?v= は game.js/style.css を変更するたびに必ず更新する (キャッシュバスティング) -->
-    <link rel="stylesheet" href="style.css?v=20261213-n263">
+    <link rel="stylesheet" href="style.css?v=20261214-n264">
     <link
         href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Share+Tech+Mono&family=Inter:wght@300;400;600&display=swap"
         rel="stylesheet">
@@ -389,6 +389,7 @@
             <!-- 第16弾: ズームボタン (ピンチ・ホイールに加えて。追従中は自艦中心で拡大縮小) -->
             <div id="zoom-ctl">
                 <!-- 第72弾 (オーナー): 普段は丸いボタン1個だけ。タップすると4つが縦に展開し、別の所をタップするまで開いたまま -->
+                <button type="button" id="zoom-fit" hidden aria-pressed="false" title="円形マップの全体表示を切り替える">全体</button>
                 <div id="zoom-stack">
                     <button id="btn-speed-fixed" title="倍速を選ぶ" aria-controls="speed-picker" aria-expanded="false">1x</button>
                     <button id="btn-pause" title="一時停止 (P) — 止めている間も地図を見て指示を出せる">Ⅱ</button>
@@ -934,7 +935,7 @@
     <div id="speed-picker" role="group" aria-label="倍速を選ぶ" hidden></div>
     <script src="view3d.js?v=20261128-world1"></script>
     <script src="sprite-stack.js?v=20261127c246"></script>
-    <script src="game.js?v=20261213-n263"></script>
+    <script src="game.js?v=20261214-n264"></script>
     <script>
     // アイコンボタン ↔ hidden select の同期
     function setupIconSelect(groupId, selectId) {

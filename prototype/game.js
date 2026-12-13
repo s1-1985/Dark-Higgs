@@ -84,7 +84,7 @@ const CORE = {
     colonyR: 5000, colonies: 3,               // 中央から5000uの三角に3つ
     scoreWin: 450, timeLimit: 54000,          // 第256弾: 450点か15分 (旧 300点・10分 — 移動が遅く倍速にすると体感1分で決着した)
     speedMul: 1.8,                            // 第256弾: コア試作の移動の速さ (自機も敵も同じ)。倍速なしで遊べる長さにする
-    map: { node: 0, cache: 0, derelict: 0, convoy: 0, fluct: 2, wreck: 0, thermal: 3, storm: 2, rock: 4, cloud: 45 },
+    map: { node: 0, cache: 0, derelict: 0, convoy: 0, fluct: 2, wreck: 2, thermal: 3, storm: 2, rock: 4, cloud: 45 },
     loadout: { w: ['kinetic', 'missile'], ammoK: 2, ammoM: 4, noise: 1, repair: 1, mat: 0 },
 };
 let coreScore = { p: 0, e: 0, f: 0 };
@@ -96,6 +96,38 @@ function coreSkyRange(t) {
 }
 function coreRangeForLight(b) {
     return VIS_CLOSE + (CORE.visMax - VIS_CLOSE) * Math.min(1, b / CORE.visSaturation);
+}
+// 第264弾。絵の配置と _stampIntensity の縁の式から、濃い部分の円だけを一度求める。
+// 目視、発砲光、描画の三者で共有。帯全体を囲う円では隙間まで塞いでしまう。
+let coreSolids = [];
+function indexCoreSolids() {
+    coreSolids = [];
+    if (!coreMode) return;
+    for (const belt of [...debrisField, ...wreckField]) {
+        if (belt.density <= BOTTOM_DEBRIS_MIN) continue;
+        for (const t of belt.st) {
+            const r = t.s * 0.42 * (1 - BOTTOM_DEBRIS_MIN / (2.5 * belt.density));
+            coreSolids.push({x:t.x, y:t.y, r, r2:r*r});
+        }
+    }
+}
+// 方向は単位ベクトル。帯の内側でも従来の至近視界は残す。
+function coreSolidLimit(s, dx, dy, max) {
+    let reach = max;
+    for (const t of coreSolids) {
+        const x = t.x - s.x, y = t.y - s.y, along = x * dx + y * dy;
+        if (along < -t.r || along > reach + t.r) continue;
+        const cross = x * dy - y * dx, disc = t.r2 - cross * cross;
+        if (disc <= 0) continue;
+        const half = Math.sqrt(disc);
+        if (along + half > 0) reach = Math.min(reach, Math.max(VIS_CLOSE, along - half));
+    }
+    return reach;
+}
+function corePathDepth(a, b, d) {
+    if (d <= VIS_CLOSE) return 0;
+    if (coreSolidLimit(a, (b.x-a.x)/d, (b.y-a.y)/d, d) < d) return Infinity;
+    return coreCloudDepth(a, b, d);
 }
 function coreCloudDepth(a, b, d) {
     const n = Math.max(1, Math.ceil(d / HG_CELL));
@@ -115,7 +147,7 @@ function coreSightRange(observer, target, jam) {
 }
 function coreSightPair(e, d, jam) {
     const p = coreSightRange(player, e, jam), q = coreSightRange(e, player, playerJamAtDistance(d));
-    const h = d <= VIS_CLOSE || d > Math.max(p, q) ? 0 : coreCloudDepth(player, e, d);
+    const h = d <= VIS_CLOSE || d > Math.max(p, q) ? 0 : corePathDepth(player, e, d);
     e._coreSees = q > 0 && d <= coreOpticalLimit(q, h);
     return p > 0 && d <= coreOpticalLimit(p, h);
 }
@@ -137,7 +169,7 @@ function shipSignals(ship, o) {
 function coreFlashVisible(observer, origin, d, jam) {
     if (observer._opticBlind > 0 || jam >= 1) return false;
     const r = sightModifiers(observer, CORE.flashMax) * (1 - jam);
-    return d <= r && (d <= VIS_CLOSE || d <= coreOpticalLimit(r, coreCloudDepth(observer, origin, d)));
+    return d <= r && (d <= VIS_CLOSE || d <= coreOpticalLimit(r, corePathDepth(observer, origin, d)));
 }
 // コア試作は1対1。斉射の単位で呼び、相手側に渡すデータは観測した過去の一点だけ。
 function coreRecordShot(ship) {
@@ -210,23 +242,34 @@ function drawCoreFlash(ctx, ob) {
     ctx.restore();
 }
 // 描画用の明るい対象の限界。暗い艦の有無はこのマスクから推測しない。
-// 既存の近距離の視野は地形・局所操作用に保つ。遠景の96本は描画時だけ更新する。
+// 既存の近距離の視野は地形・局所操作用に保つ。遠景の96本は描画時だけ更新する。雲だけの輪郭と地形込みの距離を保持。
 function coreLightRays(s) {
     const radius = s._opticBlind > 0 ? 0 : Math.max(VIS_CLOSE, sightModifiers(s, CORE.visMax));
-    const cache = s._lightMask || (s._lightMask = { rays: new Float32Array(VIS_RAYS) });
-    if (cache.f <= _frameCount && _frameCount - cache.f < 6 && radius === cache.r) return cache.rays;
+    const cache = s._lightMask || (s._lightMask = { rays: new Float32Array(VIS_RAYS), sky: new Float32Array(VIS_RAYS) });
+    if (cache.f === _frameCount && radius === cache.r && cache.x === s.x && cache.y === s.y) return cache.rays;
+    cache.x = s.x; cache.y = s.y;
     cache.f = _frameCount; cache.r = radius;
     for (let i = 0; i < VIS_RAYS; i++) {
         const a = i * Math.PI * 2 / VIS_RAYS, dx = Math.cos(a), dy = Math.sin(a);
+        const cap = coreSolidLimit(s, dx, dy, radius);
         let h = 0, reach = radius;
         for (let start = 0; start < radius; start += HG_CELL) {
             const len = Math.min(HG_CELL, radius - start), mid = start + len / 2;
-            h += getHiggsIntensity(s.x + dx * mid, s.y + dy * mid) * len / 1000;
-            if (start + len >= coreOpticalLimit(radius, h)) {
-                reach = Math.max(VIS_CLOSE, start, coreOpticalLimit(radius, h)); break;
+            const step = getHiggsIntensity(s.x + dx * mid, s.y + dy * mid) * len / 1000;
+            if (start + len > coreOpticalLimit(radius, h + step)) {
+                // 最後の100uの中で、距離が減衰後の限界に達するところまで進む。
+                let lo = 0, hi = 1;
+                for (let n = 0; n < 6; n++) {
+                    const m = (lo + hi) / 2;
+                    if (start + len*m <= coreOpticalLimit(radius, h + step*m)) lo = m;
+                    else hi = m;
+                }
+                reach = Math.max(VIS_CLOSE, start + len*lo); break;
             }
+            h += step;
         }
-        cache.rays[i] = reach;
+        cache.sky[i] = reach;
+        cache.rays[i] = Math.min(reach, cap);
     }
     return cache.rays;
 }
@@ -273,7 +316,7 @@ function coreBriefShow() {
         '<div class="cb-title">コア試作 — 先に見つけて、先に撃つ</div>' +
         '<ul><li>中央のコロニー3つ。<b>占有したコロニー1つにつき毎秒1点</b> (600u以内に8秒・相手が居ると進まない)</li>' +
         '<li><b>' + CORE.scoreWin + '点</b>か<b>' + Math.round(CORE.timeLimit / 3600) + '分</b>で多い方の勝ち。撃沈しても勝ち</li>' +
-        '<li>明るい艦は最大12,000u先から見える。薄い雲も長く重なれば視線を遮る。機関停止で露出を抑えられる。</li>' +
+        '<li>明るい艦は最大12,000u先から見える。水色の雲で双方の視界が縮む。岩石・残骸の濃い部分は光を遮る。雲の縁で機関を止めると、自艦の光を抑えて晴れ間を見張れる。</li>' +
         '<li>発砲光は最大<b>18,000u</b>先に届く。光だけ見えたら発射地点と経過秒数を表示。</li>' +
         '<li>雲の中では艦も魚雷も航跡を残す。対応帯域で古い跡を拾うとAIが解析。出力を上げると速くなる。<b>来た方角 → 進んだ方角</b>を表示。フォトンは跡が薄く光は強い。</li>' +
         '<li>魚雷は射程' + CORE.mslRange + 'u・気付かれる前に当てれば×' + CORE.ambushMul + '</li></ul>' +
@@ -2515,7 +2558,13 @@ function visionReachAt(ang) {
     const i = Math.floor(f), t = f - i;
     return _visRays[i] * (1 - t) + _visRays[(i + 1) % VIS_RAYS] * t;
 }
-function inPlayerVision(x, y) { return player && Math.hypot(x - player.x, y - player.y) <= visionReachAt(Math.atan2(y - player.y, x - player.x)); }
+function inPlayerVision(x, y) {
+    if (!player) return false;
+    const dx = x - player.x, dy = y - player.y, d = Math.hypot(dx,dy);
+    if (d > visionReachAt(Math.atan2(dy,dx))) return false;
+    // 近距離での地形識別も、岩石や残骸を貫通させない。
+    return !coreMode || d <= VIS_CLOSE || coreSolidLimit(player, dx/d, dy/d, d) >= d;
+}
 // 第245弾 (オーナー「有視界とヒッグスの境界がはっきりした線に見える・もっと曖昧な宇宙の霧らしい質感に・ゆっくり揺蕩う感じも」):
 //   見た目専用のゆっくりした縁の揺らぎ。判定(_visRays/visionReachAt/inPlayerVision)はこの関数を経由しないので触れない。
 //   揺らぎは必ず「半径を縮める」側にだけ掛け、判定では見えるのに霧の揺らぎで一瞬覆われることはあっても、
@@ -2548,9 +2597,36 @@ const FOG_HOLE_LAYERS = (() => {
     }
     return arr;
 })(); // [半径の倍率, 消す強さ]×10 — 縁のはるか外側からごく薄く・内側へなめらかに晴れる
+// 暗くなるのは境界の内側だけ。背景と雲に同じマスクを使う。
+const CORE_FOG_LAYERS = FOG_HOLE_LAYERS.map(([k, alpha]) => [1 - (1.22 - k) * 0.35, alpha]);
 const FOG_BLUR_PX = 7; // 縁をにじませるぼかし幅(CSS px目安)
+// 遠景の96方向の間に小さな岩が入っても、その裏から背景が漏れないようにする。
+// 雲のマスクに、目視用の各円の手前の弧と接線で影を描き足す。
+function drawCoreShadows(fc, s) {
+    const radius = s._lightMask.r;
+    if (!radius) return;
+    fc.save(); fc.translate(s.x, s.y);
+    fc.beginPath(); fc.rect(-radius, -radius, radius * 2, radius * 2);
+    fc.moveTo(VIS_CLOSE, 0); fc.arc(0, 0, VIS_CLOSE, 0, Math.PI * 2);
+    fc.clip('evenodd');
+    for (const t of coreSolids) {
+        const x = t.x - s.x, y = t.y - s.y, d2 = x*x + y*y;
+        if (d2 >= (radius + t.r) ** 2) continue;
+        if (d2 <= t.r2) {
+            fc.fillRect(-radius, -radius, radius*2, radius*2);
+            break;
+        }
+        const angle = Math.atan2(y, x), spread = Math.asin(t.r / Math.sqrt(d2));
+        const half = Math.PI/2 + spread;
+        fc.beginPath();
+        fc.arc(x, y, t.r, angle + half, angle + 2*Math.PI - half);
+        fc.arc(0, 0, radius + t.r, angle - spread, angle + spread);
+        fc.closePath(); fc.fill();
+    }
+    fc.restore();
+}
 function drawFogHoles(ctx, holes, fogCol, fogAlpha) {
-    const sc = Math.min(1, 1024 / Math.max(1, cssW)), w = Math.max(1, Math.ceil(cssW * sc)), h = Math.max(1, Math.ceil(cssH * sc));
+    const sc = Math.min(1, 1024 / Math.max(1, cssW, cssH)), w = Math.max(1, Math.ceil(cssW * sc)), h = Math.max(1, Math.ceil(cssH * sc));
     if (!_fogCv) { _fogCv = document.createElement('canvas'); _fogCx = _fogCv.getContext('2d'); }
     if (_fogCv.width !== w || _fogCv.height !== h) { _fogCv.width = w; _fogCv.height = h; }
     const fc = _fogCx, z = camera.zoom * sc, t = _frameCount / 60;
@@ -2563,12 +2639,12 @@ function drawFogHoles(ctx, holes, fogCol, fogAlpha) {
     fc.fillStyle = fogCol; fc.globalAlpha = 1; fc.fillRect(0, 0, w, h);
     fc.setTransform(...viewWorldTransform(z));
     fc.globalCompositeOperation = 'destination-out'; fc.fillStyle = '#000';
-    for (const [k, a] of FOG_HOLE_LAYERS) {
+    for (const [k, a] of (coreMode ? CORE_FOG_LAYERS : FOG_HOLE_LAYERS)) {
         fc.globalAlpha = a;
         for (const H of holes) {
             fc.beginPath();
             for (let i = 0; i < H.n; i++) {
-                const an = i / H.n * Math.PI * 2, r = Math.max(10, H.r[i]) * k * visWobbleK(an, t);
+                const an = i / H.n * Math.PI * 2, r = coreMode ? H.r[i] * k : Math.max(10, H.r[i]) * k * visWobbleK(an, t);
                 const x = H.x + Math.cos(an) * r, y = H.y + Math.sin(an) * r;
                 if (i) fc.lineTo(x, y); else fc.moveTo(x, y);
             }
@@ -2576,9 +2652,17 @@ function drawFogHoles(ctx, holes, fogCol, fogAlpha) {
         }
     }
     fc.globalCompositeOperation = 'source-over'; fc.globalAlpha = 1;
+    if (coreMode) {
+        drawCoreShadows(fc, player);
+        // 投影と同じワールド座標で円外も黒に固定。海図の外周目盛りは別に描く。
+        const v = viewBounds();
+        fc.beginPath(); fc.rect(v.x-1, v.y-1, v.w+2, v.h+2);
+        fc.moveTo(MAP_CX+MAP_RADIUS, MAP_CY); fc.arc(MAP_CX, MAP_CY, MAP_RADIUS, 0, Math.PI*2);
+        fc.fillStyle = '#000'; fc.fill('evenodd');
+    }
     ctx.save(); ctx.setTransform(_dpr, 0, 0, _dpr, 0, 0); ctx.imageSmoothingEnabled = true;
     ctx.globalAlpha = fogAlpha; // _fogCv 自体は常に満タン(1)で焼いたので、画面に貼る時だけここで暗さを掛ける
-    try { ctx.filter = `blur(${FOG_BLUR_PX}px)`; } catch (e) {}
+    if (!coreMode) try { ctx.filter = `blur(${FOG_BLUR_PX}px)`; } catch (e) {}
     ctx.drawImage(_fogCv, 0, 0, cssW, cssH);
     ctx.filter = 'none';
     ctx.restore();
@@ -2608,9 +2692,10 @@ function drawFogOfWar(ctx) {
     // 第90弾 (オーナー): 霧は縮小した別の板に描き、見える範囲を「縁ほど薄く」消す (縁の内側が段々と暗くなる)。通信のあるドローンの有視界も同じようにはっきり抜く
     // 第245弾: 視界の縁をなぞる実線(旧 teal stroke)は撤去 — 縁そのものを線で描くのは「曖昧な霧」と矛盾する。
     //   縁の表現はこの下の drawFogHoles (暗闇10層+ブラー) と、続く雲の重ね描き(同じマスクで destination-in)だけに任せる
-    const holes = [{ x: cx, y: cy, r: coreMode ? coreLightRays(player) : _visRays, n: VIS_RAYS }];
+    if (coreMode) coreLightRays(player);
+    const holes = [{ x: cx, y: cy, r: coreMode ? player._lightMask.sky : _visRays, n: VIS_RAYS }];
     for (const d of playerDrones) if (d.hp > 0 && d._visPts && d._q >= DRONE_LINK_WEAK) holes.push({ x: d.x, y: d.y, r: d._visPts, n: 24 });
-    drawFogHoles(ctx, holes, fogCol, fogAlpha); // ここで _visCv (見えている強さのマスク) も同じ層・同じ揺らぎで更新される
+    drawFogHoles(ctx, holes, coreMode ? "#000" : fogCol, coreMode ? 1 : fogAlpha); // ここで _visCv (見えている強さのマスク) も同じ層・同じ揺らぎで更新される
 
     // ── 視野内のヒッグス雲を「下から見上げた濃淡」で重ねる (§3-13 B) ──
     // 第245弾: 硬いクリップ(旧 _amoebaPath)をやめ、drawFogHoles が作った暗闇マスク _fogCv をそのまま destination-out の
@@ -2632,7 +2717,7 @@ function drawFogOfWar(ctx) {
         if (_higgsFlowTile) {
             const pat = cc.createPattern(_higgsFlowTile, 'repeat');
             if (pat && pat.setTransform) {
-                const scl = 1800, t = _frameCount / 60;
+                const scl = 3100, t = _frameCount / 60;
                 const ox = (((t * (higgsCurrent.x * 500 + 24)) % scl) + scl) % scl;
                 const oy = (((t * (higgsCurrent.y * 500 + 17)) % scl) + scl) % scl;
                 pat.setTransform(new DOMMatrix().translate(ox, oy).scale(scl / 256));
@@ -2672,7 +2757,7 @@ function drawFogOfWar(ctx) {
         }
         cc.setTransform(1, 0, 0, 1, 0, 0);
         cc.globalCompositeOperation = 'destination-out';
-        try { cc.filter = `blur(${FOG_BLUR_PX}px)`; } catch (e) {}
+        if (!coreMode) try { cc.filter = `blur(${FOG_BLUR_PX}px)`; } catch (e) {}
         cc.drawImage(_fogCv, 0, 0, _fogMaskW, _fogMaskH); // _fogCv=「見えている強さ」の逆数(0〜1、常に満タンで焼いた生データ) → 暗い所ほど雲を消す
         cc.filter = 'none'; cc.globalCompositeOperation = 'source-over';
 
@@ -2747,6 +2832,34 @@ function updateVisionLockOn() {
 // ============================================================
 // 宇宙背景テクスチャ生成 (ゲーム開始時に1回だけ実行、ランダムシード)
 // ============================================================
+// 第264弾。戦闘用の乱数とは独立。リプレイでは同じ遠景を選ぶ。読み込むのは1枚だけ。
+const SKY_PLATES = ['cinder', 'ash', 'iris'];
+let matchSky = null;
+function selectMatchSky(seed) {
+    const key = SKY_PLATES[(seed >>> 0) % SKY_PLATES.length];
+    if (matchSky?.key === key) return;
+    const image = new Image();
+    image.decoding = 'async';
+    image.src = 'assets/horizon/' + key + '.webp';
+    matchSky = {key, image};
+}
+function drawMatchSky(ctx) {
+    const sky = matchSky?.image;
+    if (!sky || !sky.complete || !sky.naturalWidth) return false;
+    const pad = uiInsets(), w = cssW - pad.left - pad.right, h = cssH - pad.top;
+    const scale = Math.max(w / sky.naturalWidth, h / sky.naturalHeight);
+    const sw = sky.naturalWidth * scale, sh = sky.naturalHeight * scale;
+    // 潜航中は遠くの天体を動かさず、微小な星の視差だけ残す。
+    const anchor = matchSky.key === 'cinder' ? 0.14 : 0.85;
+    ctx.save();
+    ctx.setTransform(_dpr,0,0,_dpr,0,0);
+    ctx.fillStyle = '#070609'; ctx.fillRect(0,0,cssW,cssH);
+    ctx.drawImage(sky, pad.left + (w-sw)*anchor, pad.top + (h-sh)*0.5, sw, sh);
+    ctx.globalAlpha = 0.52;
+    _drawStarfield(ctx);
+    ctx.restore();
+    return true;
+}
 function generateSpaceBackground() {
     const TEX = 1024; // 512→1024: 引き伸ばし時の粗さ改善（生成は1回のみ）
     spaceBgCanvas = document.createElement('canvas');
@@ -2808,6 +2921,15 @@ function higgsBaseAt(x, y) {
     return a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty;
 }
 // 第21弾: 濃度のマス目をキャンバスに焼く (white=視界内の白い雲 / それ以外=背景の色つきの霧)
+// 100uずつの格子が拡大時に階段状に見えないよう、生成時だけ色と透過を平滑化。
+function featherHiggs(c, cx) {
+    cx.save();
+    cx.globalCompositeOperation = 'copy';
+    cx.filter = 'blur(1.4px)';
+    cx.drawImage(c, 0, 0);
+    cx.restore();
+    return c;
+}
 function _bakeHiggsGrid(white) {
     if (!higgsGrid) return null;
     const N = HG_N, c = document.createElement('canvas');
@@ -2816,18 +2938,22 @@ function _bakeHiggsGrid(white) {
     for (let k = 0; k < N * N; k++) {
         const d = higgsGrid[k], o = k * 4;
         if (d <= 0.01) continue;
-        if (white) { px[o] = 225; px[o + 1] = 238; px[o + 2] = 255; px[o + 3] = Math.min(140, d * 150) | 0; continue; }
-        let r, g, b, a;
-        // 第158弾 (オーナー「ヒッグス雲が背景の青い宇宙と重なって分かりづらい・暗い紫で」): 暗い紫 (濃いほど暗く濃く)
-        if (d >= 0.85)      { r = 48; g = 8;  b = 88;  a = 0.62; }
-        else if (d >= 0.70) { r = 56; g = 12; b = 100; a = 0.52; }
-        else if (d >= 0.50) { r = 64; g = 18; b = 112; a = 0.42; }
-        else if (d >= 0.30) { r = 62; g = 22; b = 104; a = 0.30; }
-        else                { r = 54; g = 24; b = 96;  a = 0.04 + d * 0.45; }
-        px[o] = r; px[o + 1] = g; px[o + 2] = b; px[o + 3] = (a * 255) | 0;
+        // 暖色の遠景と分離。実際の濃度を使い、雲の内側だけに青緑の光を置く。
+        const rim = d >= 0.22 && (higgsGrid[k-1] < 0.22 || higgsGrid[k+1] < 0.22 ||
+            higgsGrid[k-N] < 0.22 || higgsGrid[k+N] < 0.22);
+        if (white) {
+            px[o] = 96; px[o+1] = 225; px[o+2] = 255;
+            px[o+3] = Math.min(195, d * 165 + (rim ? 45 : 0));
+        } else {
+            const body = Math.max(0, (d-0.22) / 0.78);
+            px[o] = rim ? 43 : 10 + 14 * body;
+            px[o+1] = rim ? 151 : 112 - 62 * body;
+            px[o+2] = rim ? 172 : 142 - 48 * body;
+            px[o+3] = d < 0.22 ? d * 145 : 125 + body * 107;
+        }
     }
     cx.putImageData(img, 0, 0);
-    return c;
+    return featherHiggs(c, cx);
 }
 // 第246弾 (オーナー「ヒッグス雲は気体・流体なので、もっと生き物的にゆっくり動くべき」): 雲の輪郭(=探知の境界)は
 //   higgsGrid/higgsCloudCanvas のまま一切変えず、その内側の「明暗の模様」だけを低周波のシームレスタイルで
@@ -2841,7 +2967,10 @@ function _initHiggsFlowTile() {
         let n = Math.sin(u * 3 + Math.cos(v * 2) * 1.4) * 0.5
               + Math.sin(v * 4 + Math.cos(u * 3) * 1.1) * 0.35
               + Math.sin((u + v) * 2) * 0.3;
-        n = n / 1.15 * 0.5 + 0.5; // 0..1
+        // 太い流れの上に、細い筋と渦の陰影を重ねる。256角で一度だけ生成。
+        const bend = Math.sin(3*v + Math.cos(5*u)) + Math.cos(4*u - 2*v);
+        n += Math.cos(12*u + 5*v + 3*bend) * 0.27 + Math.sin(23*v - 7*u + 9*bend) * 0.14;
+        n = n / 1.15 * 0.5 + 0.5;
         // destination-inで雲のアルファに乗算するため、0.4〜1.0倍の範囲に収める(真っ暗=消える、ではなく濃淡のムラにする)
         const o = (y * TS + x) * 4, a = Math.max(0, Math.min(255, (100 + n * 155) | 0));
         px[o] = px[o + 1] = px[o + 2] = 255; px[o + 3] = a;
@@ -2887,11 +3016,22 @@ function generateHiggsGrid(cloudPct, discs) {
         return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
     };
     const N = HG_N, g = new Float32Array(N * N), ratio = new Float32Array(N * N);
-    const BINS = 1024, hist = new Uint32Array(BINS);
+    const BINS = coreMode ? 65536 : 1024, hist = new Uint32Array(BINS);
+    // コアは見通せる航路と雲の塊を作る。毎試合、長軸を回し、滑らかに蛇行させる。
+    // 乱数列を進めず、既存の地図シードから生成。濃度の順位づけは下で共通。
+    const axis = hash(5, 7) * Math.PI, ca = Math.cos(axis), sa = Math.sin(axis);
+    const span = CORE.visMax / HG_CELL;
     let inside = 0, free = 0;
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
         let v = 0, amp = 0.5, f = 1 / 60, norm = 0;
-        for (let o = 0; o < 4; o++) { v += vn(i * f + o * 17.3, j * f - o * 9.1) * amp; norm += amp; amp *= 0.55; f *= 2; }
+        let u = i, w = j;
+        if (coreMode) {
+            const a = (i*ca + j*sa) / span, b = (j*ca - i*sa) / span;
+            u = (a + vn(b, a) - 0.5) * span;
+            w = (b + vn(a, b + 17) - 0.5) * span * 0.5;
+            f = 1 / span;
+        }
+        for (let o = 0; o < 4; o++) { v += vn(u * f + o * 17.3, w * f - o * 9.1) * amp; norm += amp; amp *= 0.55; f *= 2; }
         v /= norm;
         const k = j * N + i, x = (i + 0.5) * HG_CELL, y = (j + 0.5) * HG_CELL;
         g[k] = v;
@@ -2910,12 +3050,12 @@ function generateHiggsGrid(cloudPct, discs) {
     for (let b = 0; b < BINS; b++) {
         cum += hist[b];
         const q = free > 0 ? cum / free : 0;
-        map[b] = q < thr ? 0.02 + 0.20 * (thr > 0 ? q / thr : 0) : 0.22 + 0.78 * Math.pow(cFree > 0 ? (q - thr) / cFree : 0, 0.8);
+        map[b] = q < thr ? (coreMode ? 0 : 0.02 + 0.20 * (thr > 0 ? q / thr : 0)) : 0.22 + 0.78 * Math.pow(cFree > 0 ? (q - thr) / cFree : 0, 0.8);
     }
     for (let k = 0; k < N * N; k++) {
         const v = g[k], rt = ratio[k];
         let d;
-        if (rt < 0) d = 0.08;                                        // 地図の外
+        if (rt < 0) d = coreMode ? 0 : 0.08;                                        // 地図の外
         else if (rt <= 1) d = 0.02 + 0.12 * v;                       // ランドマークの円の中: うっすら
         else {
             d = map[Math.min(BINS - 1, (v * BINS) | 0)];
@@ -3157,29 +3297,33 @@ function centerCameraOnPlayer() {
     clampCamera();
 }
 
-// ── マップモード (§ミニマップタップで全画面マップ) ──
-// カメラをマップ全体にズームアウト＋追従OFF＋フォグ抑制(索敵済みの戦術マップ)。
+// ── コア試作は右下の「全体」で追従を解除し、視界を保ったまま円全体を表示。
 // 通常のタッチ操作(ウェイポイント長押し・パン・ピンチ・敵タップ)はワールド座標で動くのでそのまま使える。
 let mapMode = false;
 let _preMapCamera = null;
 function enterMapMode() {
     if (mapMode || !player) return;
     mapMode = true;
+    camera.zoomTarget = null;
     _preMapCamera = { x: camera.x, y: camera.y, zoom: camera.zoom, follow: cameraFollowPlayer };
     cameraFollowPlayer = false;
     const cw = cssW || window.innerWidth, ch = cssH || window.innerHeight;
-    camera.zoom = Math.max(camera.minZoom, Math.min(cw, ch) / FIELD_SIZE * 0.92);
-    camera.x = MAP_CX - (cw / camera.zoom) / 2;
-    camera.y = MAP_CY - (ch / camera.zoom) / 2;
-    // map-mode-banner は廃止（非表示）
-    const fb = document.getElementById('btn-camera-follow');
-    if (fb) fb.textContent = '追従 OFF';
-    logMessage('NAV: マップモード ON — タップで航路設定、ミニマップ再タップで戻る', 'system-msg');
-    updateRecenterChip();
+    const pad = uiInsets();
+    const top = Math.max(pad.top, document.getElementById('core-score')?.getBoundingClientRect().bottom || 0);
+    const bottom = document.getElementById('status-strip')?.getBoundingClientRect().top || ch;
+    const w = cw - pad.left - pad.right, h = Math.max(1, bottom - top);
+    // 通常航行の最小ズームでは小画面で円が切れる。全体図は実フィールドに内接させる。
+    camera.zoom = Math.min(w,h) / FIELD_SIZE * 0.92;
+    camera.x = MAP_CX - (pad.left + w / 2) / camera.zoom;
+    camera.y = MAP_CY - (ch / 2 + (top + h / 2 - ch / 2) / view3DScaleY()) / camera.zoom;
+    updateCameraFollowBtn();
+    updateMapControl();
+    logMessage('NAV: 全体図 — 「戻る」で元の倍率へ', 'system-msg');
 }
 function exitMapMode() {
     if (!mapMode) return;
     mapMode = false;
+    camera.zoomTarget = null;
     if (_preMapCamera) {
         camera.zoom = _preMapCamera.zoom;
         camera.x = _preMapCamera.x;
@@ -3187,18 +3331,24 @@ function exitMapMode() {
         cameraFollowPlayer = _preMapCamera.follow;
         if (cameraFollowPlayer) centerCameraOnPlayer();
     }
-    updateRecenterChip();
-    const banner = document.getElementById('map-mode-banner');
-    if (banner) banner.style.display = 'none';
-    const fb = document.getElementById('btn-camera-follow');
-    if (fb) fb.textContent = cameraFollowPlayer ? '追従 ON' : '追従 OFF';
-    logMessage('NAV: マップモード OFF', 'system-msg');
+    updateCameraFollowBtn();
+    updateMapControl();
 }
+function updateMapControl() {
+    const b = document.getElementById('zoom-fit');
+    b.hidden = !coreMode || !!playReplay;
+    b.textContent = mapMode ? '戻る' : '全体';
+    b.setAttribute('aria-pressed', String(mapMode));
+}
+document.getElementById('zoom-fit').addEventListener('click', () => {
+    toggleMapMode();
+    document.getElementById('zoom-ctl').classList.remove('open');
+});
 function toggleMapMode() { mapMode ? exitMapMode() : enterMapMode(); }
 
 // ═══ 第16弾: ズーム ═══
 // 追従中は自艦を中心に、追従していない時は指定した画面上の点を中心に拡大縮小する。
-function _clampZoom(z) { return Math.max(camera.minZoom, Math.min(camera.maxZoom, z)); }
+function _clampZoom(z) { return Math.max(mapMode ? Math.min(camera.minZoom,camera.zoom) : camera.minZoom, Math.min(camera.maxZoom, z)); }
 function zoomAt(newZoom, clientX, clientY) {
     newZoom = _clampZoom(newZoom);
     if (cameraFollowPlayer || clientX === undefined) { camera.zoom = newZoom; if (cameraFollowPlayer) centerCameraOnPlayer(); else clampCamera(); return; }
@@ -6591,7 +6741,7 @@ class Ship {
     draw(ctx) {
         // 第16弾: 敵の艦影は「見えている」時だけ描く (有視界の内側 / 発砲の閃光 / 崩壊中) — 見えたら不透明100%。
         // 音で掴んだだけのコンタクトは艦影ではなく drawSensorTrace の反応マーカーで示す (旧: 推定位置に半透明の艦影を重ねていた)
-        if (!this.isPlayer && !(this.inVision || this.fireFlashTimer > 0 || this._dying || higgsViewOff)) { this._drawLockReticle(ctx); return; }
+        if (!this.isPlayer && !(this.inVision || (!coreMode && this.fireFlashTimer > 0) || this._dying || higgsViewOff)) { this._drawLockReticle(ctx); return; }
         ctx.save();
         ctx.translate(this.x, this.y);
         ctx.rotate(this.angle);
@@ -7615,7 +7765,8 @@ function randomLandmarkSpot(placed, sector, minSp = LANDMARK_SPACING, others = n
 // 6方向を種類ごとにばらばらの順で使う
 function _sectorOrder() { const o = [0, 1, 2, 3, 4, 5]; for (let i = 5; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [o[i], o[j]] = [o[j], o[i]]; } return o; }
 function generateSector() {
-    mapMode = false; _preMapCamera = null;
+    if (mapMode) exitMapMode();
+    _preMapCamera = null; updateMapControl();
     { const b = document.getElementById('map-mode-banner'); if (b) b.style.display = 'none'; }
     sectorCleared = false;
     enemiesKilled = 0;
@@ -7645,7 +7796,8 @@ function generateSector() {
 
     // 宇宙背景テクスチャ生成 (非同期化: UIスレッドをブロックしないようsetTimeoutで遅延実行)
     // → 艦種選択→プレイ画面の切り替えが即座になる (2048×2048の同期描画は10秒以上かかる)
-    setTimeout(() => generateSpaceBackground(), 0);
+    selectMatchSky(_simSeed);
+    setTimeout(() => { if (!matchSky?.image.naturalWidth) generateSpaceBackground(); }, 0);
 
     // Environmental Background
     bgStars = [];
@@ -7718,7 +7870,7 @@ function generateSector() {
     };
     // 岩石帯: 面積 (全体の rock%) を 熱雲3個分くらいの円で割る (個数は面積から決まる)
     const _rockPct = Math.max(0, Math.min(60, MC.rock * _th.d));
-    const _nDebris = _rockPct > 0 ? Math.max(1, Math.round(_rockPct / 100 * _mapArea / (Math.PI * 6000 * 6000))) : 0;
+    const _nDebris = coreMode ? 4 : _rockPct > 0 ? Math.max(1, Math.round(_rockPct / 100 * _mapArea / (Math.PI * 6000 * 6000))) : 0;
     for (let i = 0; i < _nDebris; i++) {
         const r0 = Math.sqrt(_rockPct / 100 * _mapArea / _nDebris / Math.PI) * (0.85 + Math.random() * 0.3);
         const d = _placeDisc(r0); if (d) { const m = { x: d.x, y: d.y, r: d.r, density: Math.random() * 0.4 + 0.55 }; _genStamps(m, 8, 14, 2600, 4600, (d.r / 6000) * (d.r / 6000)); debrisField.push(m); } // 第152弾: 熱雲・磁気嵐3個分の広さ
@@ -7727,6 +7879,7 @@ function generateSector() {
     for (let i = 0; i < _nStorm; i++) { const d = _placeDisc(Math.random() * 1200 + 1800); if (d) stormField.push({ x: d.x, y: d.y, r: d.r, density: Math.random() * 0.55 + 0.25 }); }
     for (let i = 0; i < _nThermal; i++) { const d = _placeDisc(Math.random() * 1200 + 1800); if (d) thermalField.push({ x: d.x, y: d.y, r: d.r, density: Math.random() * 0.50 + 0.20 }); }
     for (let i = 0; i < _nWreck; i++) { const d = _placeDisc(Math.random() * 1200 + 1800); if (d) { const m = { x: d.x, y: d.y, r: d.r, density: Math.random() * 0.3 + 0.7 }; _genStamps(m, 4, 6, 1300, 2300, (d.r / 2400) * (d.r / 2400)); wreckField.push(m); } } // 第152弾: 壊れたコロニーの残骸帯
+    indexCoreSolids();
     generateHiggsGrid(MC.cloud, []); // 第158弾: 雲は地形の円を避けない (円の縁の境目が目立った・見た目で重なってよい)
     // bgMistをオフスクリーンキャンバスに事前焼き付け (毎フレームのcreateRadialGradientを排除)
     // サイズを512に抑える: 4096x4096=64MBは生成に数秒かかりモバイルをフリーズさせるため
@@ -14316,7 +14469,7 @@ function _bakeHiggsOverlay() {
         px[o] = r; px[o + 1] = g; px[o + 2] = b; px[o + 3] = Math.min(220, 40 + d * 180) | 0;
     }
     cx.putImageData(img, 0, 0);
-    return c;
+    return featherHiggs(c, cx);
 }
 function toggleDensityView(on) {
     densityViewOn = on === undefined ? !densityViewOn : !!on;
@@ -15068,18 +15221,20 @@ function drawBackground(ctx) {
     const cx = viewport.x, cy = viewport.y;
 
     // 宇宙背景テクスチャ (事前生成、ゲーム毎に異なる星雲配置)
-    if (spaceBgCanvas) {
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(spaceBgCanvas, 0, 0, FIELD_SIZE, FIELD_SIZE);
-        _drawPhotoLayer(ctx, SPRITES.bg_space, 0.025, 1.6, 0.85, 'source-over'); // 第38弾: 描いた遠景 (深い星雲)
-        _drawNebula(ctx);      // シャープな星雲パララックス層 (引き伸ばしボケ解消)
-        _drawPhotoLayer(ctx, SPRITES.bg_gas, 0.07, 1.25, 0.30, 'lighter');        // 第38弾: 中景の光るガス (加算・少し速く流れる)
-        _drawGiantStars(ctx);  // 鮮明な巨星パララックス層 (68倍拡大のボケ解消)
-        _drawStarfield(ctx);   // 鮮明なパララックス星層を重ねる
-    } else {
-        ctx.fillStyle = 'rgb(1,3,14)';
-        ctx.fillRect(cx, cy, vw, vh);
+    if (!drawMatchSky(ctx)) {
+        if (spaceBgCanvas) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(spaceBgCanvas, 0, 0, FIELD_SIZE, FIELD_SIZE);
+            _drawPhotoLayer(ctx, SPRITES.bg_space, 0.025, 1.6, 0.85, 'source-over'); // 第38弾: 描いた遠景 (深い星雲)
+            _drawNebula(ctx);      // シャープな星雲パララックス層 (引き伸ばしボケ解消)
+            _drawPhotoLayer(ctx, SPRITES.bg_gas, 0.07, 1.25, 0.30, 'lighter');        // 第38弾: 中景の光るガス (加算・少し速く流れる)
+            _drawGiantStars(ctx);  // 鮮明な巨星パララックス層 (68倍拡大のボケ解消)
+            _drawStarfield(ctx);   // 鮮明なパララックス星層を重ねる
+        } else {
+            ctx.fillStyle = 'rgb(1,3,14)';
+            ctx.fillRect(cx, cy, vw, vh);
+        }
     }
 
     // 地形層描画: 通常プレイは全層表示、マップモード時は現在センサーに対応する層のみ強調
@@ -15107,7 +15262,7 @@ function drawBackground(ctx) {
     drawNatureFx(ctx); // 第158弾: ③ 熱源・磁気嵐・ヒッグスの揺らぎの絵 (地形と同じ層・雲の下)
     // ④ ヒッグス雲 (地形・自然の信号の上)
     if (bgMistCanvas) {
-        ctx.globalAlpha = ((!mapMode || sensorsOn.higgs) ? 1.0 : _mapFade) * (1 - 0.8 * lullK); // 第34弾: 凪
+        ctx.globalAlpha = ((coreMode || !mapMode || sensorsOn.higgs) ? 1.0 : _mapFade) * (1 - 0.8 * lullK); // 第34弾: 凪
         ctx.drawImage(bgMistCanvas, 0, 0, FIELD_SIZE, FIELD_SIZE);
         ctx.globalAlpha = 1;
     }
@@ -15145,8 +15300,8 @@ function drawBackground(ctx) {
         ctx.beginPath();
         ctx.rect(cx, cy, vw, vh);
         ctx.arc(MAP_CX, MAP_CY, MAP_RADIUS + 2, 0, Math.PI * 2, true);
-        ctx.fillStyle = 'rgba(0,0,5,0.92)';
-        ctx.fill();
+        ctx.fillStyle = '#000';
+        ctx.fill('evenodd');
         ctx.restore();
     }
     // ラジアル方位目盛りはヒッグスフォグより手前に描画するためgameLoopへ移動
@@ -15324,7 +15479,7 @@ function drawHUDOverlay(ctx) {
         ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height); ctx.restore();
     }
     // 第14弾: 被探知状態は上帯のDOMチップ(#hud-expo)へ移設。ここではフィールド内の演出と方向指示だけを描く
-    drawShipRing(ctx);
+    if (!mapMode) drawShipRing(ctx);
     drawScaleBar(ctx); // 第23弾: 縮尺定規
     {
         const exL = playerExposureLevel;
@@ -26582,7 +26737,23 @@ function renderWorld() {
 
         // ── 有視界フォグ ──
         // マップモード中はフォグを抑制して全体を戦術マップとして表示(索敵済みの情報のみ可視)。
-        if (_pov) prpSeat(_pov, () => { if (!mapMode) drawFogOfWar(ctx); drawDensityOverlay(ctx); drawRefRing(ctx); });
+        if (coreMode) {
+            ctx.save(); ctx.setTransform(_dpr,0,0,_dpr,0,0); drawHiggsMedium(ctx); ctx.restore();
+            // 密度や煙の絵は暗幕の下。方位線・既知の地点など、観測記録は上に残す。
+            drawSmokeClouds(ctx);
+            drawDecoys(ctx);
+            drawNoiseMakers(ctx);
+            drawDamagePuffs(ctx);
+            const drawCoreView = () => {
+                drawDensityOverlay(ctx);
+                drawFogOfWar(ctx);
+                if (mapMode) {
+                    ctx.save(); ctx.beginPath(); ctx.arc(MAP_CX, MAP_CY, MAP_RADIUS, 0, Math.PI*2);
+                    ctx.strokeStyle = '#43877e'; ctx.lineWidth = 1 / camera.zoom; ctx.stroke(); ctx.restore();
+                } else drawRefRing(ctx);
+            };
+            if (_pov) prpSeat(_pov, drawCoreView); else drawCoreView();
+        } else if (_pov) prpSeat(_pov, () => { if (!mapMode) drawFogOfWar(ctx); drawDensityOverlay(ctx); drawRefRing(ctx); });
         else {
         if (player && (player.hp > 0 || player._dying > 0) && !mapMode) drawFogOfWar(ctx); // 第22弾: 撃沈の演出中も霧は残す
         if (player && player.hp > 0) drawDensityOverlay(ctx); // 第21弾: 霧の濃さと地形 (自艦の周り / ボタンで全マップ)
@@ -26592,15 +26763,15 @@ function renderWorld() {
         // ── 第16弾: 「見えているもの」と「自分のもの」は霧の上に描く ──
         // 視界の内側の敵艦は100%の不透明度で (旧: 霧のグラデーションと雲の加算合成の下に描かれ半透明に見えた)。
         // 自分のミサイル・ドローン・デコイは霧の中でも位置が分かるように (自分が撃ったものの位置は知っている)。
-        drawSmokeClouds(ctx); // 第17弾: 煙幕は艦影の下 (見えている敵を薄めない)
+        if (!coreMode) drawSmokeClouds(ctx); // 第17弾: 煙幕は艦影の下 (見えている敵を薄めない)
         enemies.forEach(e => e.draw(ctx));
         if (_povVis) enemies.forEach((e, i) => { e.inVision = _povVis[i]; });
-        drawDecoys(ctx);
+        if (!coreMode) drawDecoys(ctx);
         if (!_pov) drawPlayerDrones(ctx);
         drawSaberFx(ctx); // 第36弾: Techのビームサーベル
         if (!_pov) projectiles.forEach(p => { if (p.isPlayer) p.draw(ctx); });
         if (!_pov) { // 敵の席では 自機の知識で描く物 (囮・ノイズ・ドローンの視界・特定した信号・空き巣の跡) は出さない
-        drawNoiseMakers(ctx);
+        if (!coreMode) drawNoiseMakers(ctx);
         drawLures(ctx); // 第21弾
         drawFieldSignals(ctx); // 第31弾
         drawHackFx(ctx); drawBoardFx(ctx);
@@ -26611,7 +26782,7 @@ function renderWorld() {
         if (!_pov) { drawOwnOrdnanceMarkers(ctx);
         drawColonyIntel(ctx);
         if (player && (player.hp > 0 || player._dying > 0)) player.draw(ctx); }
-        drawDamagePuffs(ctx); // 第21弾: 損傷の煙・火花は艦影の上
+        if (!coreMode) drawDamagePuffs(ctx); // 第21弾: 損傷の煙・火花は艦影の上
         updateDrawBeams(ctx); // 第22弾: ビームは霧と艦影の上
 
         // ── ソナーエフェクト(波紋/充満/境界) — ヒッグスより手前に表示 ──
@@ -26684,7 +26855,7 @@ function renderWorld() {
 
         // Present the existing world layer plus supported 3D sprites; screen HUD stays on the input canvas.
         if (window.Experimental3D && Experimental3D.present(canvas)) ctx.clearRect(0, 0, cssW, cssH);
-        drawHiggsMedium(ctx);
+        if (!coreMode) drawHiggsMedium(ctx);
         flushTags(ctx); // 第40弾: 地図の名札 (画面座標でまとめて)
         if (_pov) prpSeat(_pov, () => { drawHUDOverlay(ctx); drawAlertFx(ctx); }); else { drawHUDOverlay(ctx); drawAlertFx(ctx); }
         if (playReplay) prpTick();
