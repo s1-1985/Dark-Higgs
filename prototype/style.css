@@ -3428,3 +3428,13 @@ body:not(.in-game) #sig-audit, #sig-audit[hidden], #sig-audit [hidden] { display
     #sig-audit p, #sig-audit footer { font-size:11px; line-height:1.35; margin-top:4px; }
     #sig-audit .rx-line { height:30px; }
 }
+
+/* 第264弾。全体図からはメニューを閉じても一押しで戻れる。 */
+body.in-game #zoom-ctl #zoom-fit {
+    display:none; position:absolute; right:50px; bottom:50px;
+    width:44px; height:44px; font:700 12px system-ui,sans-serif;
+}
+body.in-game #zoom-ctl.open #zoom-fit:not([hidden]),
+body.in-game #zoom-ctl #zoom-fit[aria-pressed=true]:not([hidden]) {
+    display:block; color:#abf5ff; border-color:#58c6d9; background:#0c2934;
+}
