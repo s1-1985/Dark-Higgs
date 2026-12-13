@@ -25,6 +25,8 @@ function coreScoreTick() {`);
     src = patch(src, 'distToPlayer <= coreVisMax(player) && distToPlayer < Math.max(visClose(this), myDetectRange) && losReach(this.x, this.y, Math.atan2(player.y - this.y, player.x - this.x), Math.max(VIS_CLOSE, myDetectRange)) >= distToPlayer',
         '(coreMode ? distToPlayer <= coreSeeReach(player, this.x, this.y) : (distToPlayer <= coreVisMax(player) && distToPlayer < Math.max(visClose(this), myDetectRange) && losReach(this.x, this.y, Math.atan2(player.y - this.y, player.x - this.x), Math.max(VIS_CLOSE, myDetectRange)) >= distToPlayer))');
 }
+// 第259弾: RANGE=魚雷の射程 (コア試作の CORE.mslRange を読む時だけ書き換える)
+if (process.env.RANGE) src = patch(src, 'mslRange: 6000,', 'mslRange: ' + (+process.env.RANGE) + ',');
 const pairs = [['standard', 'standard'], ['aggressive', 'aggressive'], ['stealthy', 'stealthy'], ['hunter', 'hunter'], ['cautious', 'cautious'], ['aggressive', 'stealthy'], ['hunter', 'aggressive'], ['schemer', 'standard']];
 const cases = []; for (const [a, b] of pairs) for (const sd of SEEDS) cases.push([a + '-' + b + '-' + sd, sd + a.length * 13 + b.length, a, b]);
 (async () => {
