@@ -122,6 +122,8 @@ function coreSightPair(e, d, jam) {
 // 第261弾。発砲の光は静止した一度の点観測。発射後の排熱・電波は従来どおり聴音できる。
 // 艦体の目視用ピークには発砲分を含めず、機関・損傷などの実際の明るさだけを使う。
 function shipSignals(ship, o) {
+    // 内訳は自席のパネルを開いた時だけ同じ入力から再現する。敵の判断材料にはしない。
+    if (ship.type !== 'fighter') { o.frame = _frameCount; ship._signalInput = o; }
     const sig = emitSigs(o);
     if (!coreMode) return sig;
     const body = o.ff > 0 ? emitSigs({ ...o, ff: 0 }) : sig;
@@ -483,7 +485,26 @@ const SIG_COMPUTE = { emSensors: 0.09, emAi: 0.20, heatAi: 0.05 }; // 演算 (�
 //      bottomed, pm{heat,heatAdd,optic,em,emAdd,opticFire,mslLaunchHeat,chargeLeak}, wounded, pulsePh }
 // 第79弾 (オーナー: 潜航型は奇襲しやすい環境を作れる特性が要る): 潜航型は 推進・演算の信号が×0.6 (行動で出る信号は減らない)・受信の最大距離が×1.25 (先に聴いて先に見つける)。自機も敵も艦種で同じ
 const STEALTH_PROP_MULT = 0.6, STEALTH_RX_MULT = 1.25;
-function emitSigs(o) {
+// 第262弾。専用行動の既存値をここに集約。修復モードは溶接に加える艦種固有の負荷。
+const SIG_BUILD = { heat: 0.20, em: 0.30, optic: 0.10, higgs: 0.08 };
+const SIG_REGEN = {
+    assault: { heat: 0.38, em: 0.28, optic: 0.22, higgs: 0.10 },
+    stealth: { heat: 0.15, em: 0.55, optic: 0.08, higgs: 0.07 },
+    carrier: { heat: 0.22, em: 0.42, optic: 0.14, higgs: 0.14 },
+    other:   { heat: 0.28, em: 0.35, optic: 0.15, higgs: 0.10 }
+};
+function jamEmission(pulse, burst, cont) { return pulse > 0 ? 1 : burst > 0 ? 0.4 : cont ? 0.25 : 0; }
+function signalLinks(ship, drones, own) {
+    let n = 0;
+    for (const d of drones) {
+        if (d.hp <= 0 || d._dying || d._auto || d._boarded || (!own && (d.type !== 'fighter' || d._home !== ship))) continue;
+        const kind = own ? d.type : _eCtrlKind(d);
+        if (kind === 'attack' || kind === 'mech' || kind === 'scout') n++;
+        if (n === 4) break;
+    }
+    return n;
+}
+function emitSigs(o, trace) {
     const out = { heat: 0, optic: 0, em: 0, higgs: 0 };
     let dirB = null, dirV = 0;
     const es = ENGINE_SIG[o.engine] || ENGINE_SIG.thermonuclear, main = ENGINE_MAIN[o.engine] || 'heat';
@@ -492,7 +513,7 @@ function emitSigs(o) {
         const T = Math.max(0, Math.min(1, o.thrust));
         const gn = ENGINE_SIG_GAIN[o.engine] || 1;
         for (const b of BANDS) out[b] = T * SIG_THRUST * es[b] * (b === main ? gn : 1);
-        if (main === 'em') out.em *= ((_frameCount + (o.pulsePh || 0)) % PULSE_PERIOD) < PULSE_ON ? PULSE_PEAK : PULSE_LOW;
+        if (main === 'em') out.em *= (((o.frame ?? _frameCount) + (o.pulsePh || 0)) % PULSE_PERIOD) < PULSE_ON ? PULSE_PEAK : PULSE_LOW;
         else if (main === 'optic') out.optic = SIG_THRUST * gn * (PHOTON_IDLE + (1 - PHOTON_IDLE) * T) * (1 - 0.6 * (o.hHere || 0));
         else if (main === 'higgs') out.higgs = T * SIG_THRUST * gn * (0.5 + 0.5 * (o.hHere || 0)); // 第42弾: 届く距離は近い (gn 0.5)
         for (const b of BANDS) out[b] *= mt.e;
@@ -501,44 +522,63 @@ function emitSigs(o) {
         if (dd) { dirB = dd.band; dirV = out[dd.band] * (1 - dd.front); }
     }
     if (coreMode && o.engineOn) { for (const b of BANDS) out[b] *= CORE.propMul; dirB = null; dirV = 0; } // 第255弾: コア試作 — 動く艦の推進は全周に聞こえる (艦尾だけの扇を外し、強める)
+    if (trace) trace(ENGINE_SHORT[o.engine] || '推進', out);
     const al = o.alloc || { sensors: 0.3, ai: 0.5 };
     const _cm = coreMode ? CORE.computeMul : 1; // 第255弾: コア試作は演算の信号を小さく (聴くことは無料に近い)
     out.em += (al.sensors * SIG_COMPUTE.emSensors * mt.s + al.ai * SIG_COMPUTE.emAi * mt.a) * _cm;
     out.heat += al.ai * SIG_COMPUTE.heatAi * mt.a * _cm;
+    if (trace) trace('探知・AI演算', out);
     if (o.cls === 'stealth') { for (const b of BANDS) out[b] *= STEALTH_PROP_MULT; dirV *= STEALTH_PROP_MULT; }
     if (o.quiet || (coreMode && o.still)) { const qm = coreMode && o.still ? CORE.quietMul : SILENT_SIG_MULT; for (const b of BANDS) out[b] *= qm; dirV *= qm; } // 第255弾: コア試作で強く絞るのは機関を止めて漂う時だけ (潜航で動けば通常どおり聞こえる) // 潜航・機関停止・潜伏: 推進と演算を絞る (行動で出る信号は減らない)
-    const add = (t, k) => { if (!t || !(k > 0)) return; for (const b in t) out[b] += t[b] * k; };
+    if (trace) trace('艦種・静粛', out);
+    const add = (t, k, label) => {
+        if (!t || !(k > 0)) return;
+        for (const b in t) out[b] += t[b] * k;
+        if (trace) trace(label, out);
+    };
     if (o.ff > 0) {
-        if (o.ft === 'kinetic') add({ optic: SIG_ACT.kinFire.optic * pm.opticFire, heat: SIG_ACT.kinFire.heat }, o.ff * mt.w);
-        else if (o.ft === 'missile') add({ heat: SIG_ACT.mslFire.heat * pm.mslLaunchHeat, optic: SIG_ACT.mslFire.optic, em: SIG_ACT.mslFire.em }, o.ff * mt.w * (coreMode ? CORE.mslLaunchMul : 1)); // 第255弾: コア試作の魚雷は冷たく撃ち出す
-        else if (o.ft === 'beam') add(SIG_ACT.beamFire, o.ff * mt.w);
+        if (o.ft === 'kinetic') add({ optic: coreMode ? 0 : SIG_ACT.kinFire.optic * pm.opticFire, heat: SIG_ACT.kinFire.heat }, o.ff * mt.w, '実弾');
+        else if (o.ft === 'missile') add({ heat: SIG_ACT.mslFire.heat * pm.mslLaunchHeat, optic: coreMode ? 0 : SIG_ACT.mslFire.optic, em: SIG_ACT.mslFire.em }, o.ff * mt.w * (coreMode ? CORE.mslLaunchMul : 1), 'ミサイル'); // 第255弾: コア試作の魚雷は冷たく撃ち出す
+        else if (o.ft === 'beam') add(coreMode ? { em: SIG_ACT.beamFire.em } : SIG_ACT.beamFire, o.ff * mt.w, 'ビーム');
     }
     if (mt.w > 1) { out.heat += (mt.w - 1) * 0.06; out.em += (mt.w - 1) * 0.06; }
-    if (o.charge > 0) add(SIG_ACT.beamCharge, o.charge);
-    else if (o.beamCool) add(SIG_ACT.beamCool, 1);
-    if (o.mslReload) add(SIG_ACT.mslReload, 1);
-    if (o.launch > 0) add(SIG_ACT.launch, o.launch);
-    if (o.assemble) add(SIG_ACT.assemble, 1);
-    if (o.comms) add(SIG_ACT.comms, 1);
-    if (o.hackPulse) add(SIG_ACT.hackPulse, +o.hackPulse);
-    if (o.hackLink) add(SIG_ACT.hackLink, +o.hackLink);
-    if (o.repair) add(SIG_ACT.repair, 1);
-    if (o.engSwitch) add(SIG_ACT.engSwitch, 1);
-    if (o.sysEngine) add(SIG_ACT.sysEngine, 1);
-    if (o.leak && !coreMode) for (const b of BANDS) out[b] += o.leak[b] || 0; // 第255弾: コア試作では聴くことは無料
+    if (trace) trace('兵装過負荷', out);
+    if (o.charge > 0) add(SIG_ACT.beamCharge, o.charge, 'ビーム充填');
+    else if (o.beamCool) add(SIG_ACT.beamCool, 1, 'ビーム冷却');
+    if (o.mslReload) add(SIG_ACT.mslReload, 1, '再装填');
+    if (o.launch > 0) add(SIG_ACT.launch, o.launch, '発艦');
+    if (o.assemble) add(SIG_ACT.assemble, 1, '組立');
+    if (o.comms) add(SIG_ACT.comms, 1, '制圧・補給通信');
+    if (o.hackPulse) add(SIG_ACT.hackPulse, +o.hackPulse, 'ハック送信');
+    if (o.hackLink) add(SIG_ACT.hackLink, +o.hackLink, '侵入通信');
+    if (o.repair) add(SIG_ACT.repair, 1, '修理');
+    if (o.engSwitch) add(SIG_ACT.engSwitch, 1, '機関切替');
+    if (o.sysEngine) add(SIG_ACT.sysEngine, 1, '機関損傷');
+    if (o.leak && !coreMode) add(o.leak, 1, 'センサー漏洩'); // 第255弾: コア試作では聴くことは無料
     // 居る場所: 磁気嵐は電磁波を、熱雲は熱を覆い隠す / デブリ擬態は全部を岩塊に紛れさせる
     out.em *= 1 - (o.storm || 0) * STORM_EM_MASK;
     out.heat *= 1 - (o.thermal || 0) * THERMAL_HEAT_MASK;
     if (dirB === 'heat') dirV *= 1 - (o.thermal || 0) * THERMAL_HEAT_MASK;
     if (o.bottomed) { for (const b of BANDS) out[b] *= BOTTOM_SIG_MULT; dirV *= BOTTOM_SIG_MULT; }
+    if (trace) trace('周囲環境・擬態', out);
     // 部品 (熱・光・電磁波の倍率と、常に漏れる分)
     const q = (coreMode && o.still) ? CORE.quietMul : o.quiet ? SILENT_SIG_MULT : 1;
     out.heat = out.heat * pm.heat + pm.heatAdd * q;
     out.optic *= pm.optic;
     if (dirB === 'heat') dirV *= pm.heat; else if (dirB === 'optic') dirV *= pm.optic;
     out.em = out.em * pm.em + pm.emAdd * q;
+    if (trace) trace('部品', out);
     if (o.wounded) out.heat = Math.max(out.heat, WOUNDED_HEAT_FLOOR * (o.quiet ? 0.7 : 1)); // 手負い: 冷却材の漏れ
+    if (trace) trace('冷却材漏出', out);
+    if (o.links) {
+        out.em += DRONE_LINK_SHIP_EM * o.links; out.heat += DRONE_LINK_SHIP_HEAT * o.links;
+        if (trace) trace('ドローン通信', out);
+    }
+    if (o.jam) { out.em += o.jam; if (trace) trace('妨害', out); }
+    if (o.regen) add(SIG_REGEN[o.cls] || SIG_REGEN.other, REPAIR_SIG_MULT, '艦種別修復');
+    if (o.build) add(SIG_BUILD, o.build, '建設・Tech');
     for (const b of BANDS) out[b] = Math.max(0, Math.min(1, out[b]));
+    if (trace) trace('上限補正', out);
     out._dirB = dirB; out._dirV = dirB ? Math.max(0, Math.min(out[dirB], dirV)) : 0; // 合計のうち向きのある分
     return out;
 }
@@ -591,28 +631,44 @@ function pathMediaCached(src, key, sx, sy, rx, ry) {
 }
 // 第39弾: 受け手 (rx,ry) が発信源を聴く — 自艦も敵も同じ。sigOf(b) = 発信源のその帯域の強さ (直近1秒の最大値)
 // 受け取る強さ = 強さ × (1 − 距離/受信の最大距離) × 経路の減衰。しきい値の半分を超えた帯域で方位が取れる。一番よく聴こえた帯域を返す
-function hearSource(src, key, rx, ry, sx, sy, sigOf, range, bands, gainOf) {
+function hearSource(src, key, rx, ry, sx, sy, sigOf, range, bands, gainOf, levels = null) {
     const d = Math.hypot(sx - rx, sy - ry);
     if (d >= range * (gainOf ? HI_RANGE : 1)) return null;
     const pmd = pathMediaCached(src, key, sx, sy, rx, ry);
     let best = null, bestQ = 0, nb = 0;
     for (const b of bands) {
-        const g = gainOf ? gainOf(b) : 1, rb = range * g * terrainRxMul(rx, ry, b); // 第152弾: 磁気嵐の中は全帯域・岩石帯の中は光学の受信が鈍る
+        const g = gainOf ? gainOf(b) : 1, rb = range * g * terrainRxMul(rx, ry, b);
         if (d >= rb) continue;
-        const sc = sensorConfig[b], sig = (sigOf(b) || 0) * (1 - d / rb) * pathAtten(pmd, b);
-        if (sig > sc.threshold * 0.5) { nb++; const q = sig / sc.threshold; if (q > bestQ) { bestQ = q; best = { band: b, sig, noise: pathNoise(pmd, b) * (g > 1 ? HI_NOISE : 1) }; } }
+        const sig = (sigOf(b) || 0) * (1 - d / rb) * pathAtten(pmd, b);
+        const q = sig / sensorConfig[b].threshold;
+        if (levels) { if (q > levels[b]) levels[b] = q; continue; }
+        if (q <= 0.5) continue;
+        nb++;
+        if (q > bestQ) { bestQ = q; best = { band: b, sig, noise: pathNoise(pmd, b) * (g > 1 ? HI_NOISE : 1) }; }
     }
-    return best ? { band: best.band, sig: best.sig, noise: best.noise * (1 + (WRECK_NOISE - 1) * getWreckIntensity(rx, ry)), nb, d } : null; // 第152弾: 残骸帯の中では金属片の乱反射で方位の誤差が広がる
+    return best ? { band: best.band, sig: best.sig, noise: best.noise * (1 + (WRECK_NOISE - 1) * getWreckIntensity(rx, ry)), nb, d } : null;
 }
-// 受信レベル (帯域ごと・しきい値に対する比)。バー表示用
+// 計器・機関推定と方位観測は同じ受信値。OFFの帯域は計器だけで、方位には渡さない。
 function hearLevels(src, key, rx, ry, sx, sy, sigOf, range, out, bands, gainOf) {
-    const d = Math.hypot(sx - rx, sy - ry);
-    if (d >= range * (gainOf ? HI_RANGE : 1)) return;
-    const pmd = pathMediaCached(src, key, sx, sy, rx, ry);
-    for (const b of bands) { const rb = range * (gainOf ? gainOf(b) : 1) * terrainRxMul(rx, ry, b); if (d >= rb) continue; const lvl = (sigOf(b) || 0) * (1 - d / rb) * pathAtten(pmd, b) / sensorConfig[b].threshold; if (lvl > out[b]) out[b] = lvl; }
+    hearSource(src, key, rx, ry, sx, sy, sigOf, range, bands, gainOf, out);
+}
+function listenFromPlayer(e, range, bands, levels = null) {
+    const x = player.x, y = player.y, fighter = e.type === 'fighter';
+    if (e.hp <= 0 || e._dying || (fighter && Math.hypot(e.x - x, e.y - y) > 2500)) return null;
+    const jam = fighter ? null : shipJamAt(e, x, y);
+    if (jam?.pulse) return null;
+    const h = hearSource(e, 'p', x, y, e.x, e.y, b => sigToward(e, b, x, y),
+        range * (1 - (jam?.deg || 0)), bands, bandGainP, levels);
+    if (h && jam) h.noise *= jam.mult;
+    return h;
 }
 // 方位の誤差 (1σ, rad) — 自艦も敵も同じ式。強い信号ほど・追跡中ほど鋭い。経路の霧・嵐・熱雲で広がる・探知重視で鋭い
 const BEAR_DIV = 0.96; // 旧: 探知の配分と AI の解析精度の割り算 (均等で ≈0.96)
+function signalConfidence(sig, band) {
+    const floor = sensorConfig[band].threshold * 0.5;
+    return Math.max(0, Math.min(1, (sig - floor) / (1 - floor)));
+}
+function analysisShare(tracked, others) { return tracked ? 1 : 0.6 / Math.sqrt(Math.max(1, others)); }
 function bearingSigma(conf, tracked, fx, clN, ecm, noise) {
     return (0.005 + 0.035 * (1 - conf)) * (tracked ? 1 : 2.2) / BEAR_DIV * (fx ? fx.bearErr : 1) * clutterErrMult(clN || 0) * (ecm || 1) * (noise || 1);
 }
@@ -2975,7 +3031,18 @@ function findHidingSpot(nearX, nearY, searchRadius) {
     return best;
 }
 // 第18弾: 混信 — (x, y) の周りの発信源の数 (self は数えない)
-function clutterCount(x, y, self) {
+// 既存の混信量を帯域別にする。発信源の座標は観測誤差を作る時にだけ使う。
+function signalBackground(x, y, b) {
+    if (b === 'heat' && getThermalIntensity(x, y) > CLUTTER_TERRAIN ||
+        b === 'optic' && getDebrisIntensity(x, y) > CLUTTER_TERRAIN ||
+        b === 'em' && getStormIntensity(x, y) > CLUTTER_TERRAIN) return true;
+    for (const f of fieldSignals) {
+        if (!fieldResponds(f, b) || fieldSig(f, b) <= 0.5 * sensorConfig[b].threshold) continue;
+        if ((f.x - x) ** 2 + (f.y - y) ** 2 < CLUTTER_R ** 2) return true;
+    }
+    return false;
+}
+function clutterCount(x, y, self, band) {
     const R2 = CLUTTER_R * CLUTTER_R;
     const near = (o) => o !== self && (o.x - x) * (o.x - x) + (o.y - y) * (o.y - y) < R2;
     let n = 0;
@@ -2983,7 +3050,7 @@ function clutterCount(x, y, self) {
     for (const d of decoys) if (near(d)) n++;
     for (const m of noiseMakers) if (near(m)) n++;
     for (const e of enemies) if (e.type === 'fighter' && e.hp > 0 && !e._dying && near(e)) n++;
-    if (getStormIntensity(x, y) > CLUTTER_TERRAIN || getThermalIntensity(x, y) > CLUTTER_TERRAIN || getDebrisIntensity(x, y) > CLUTTER_TERRAIN) n++;
+    if (coreMode && band ? signalBackground(x, y, band) : getStormIntensity(x, y) > CLUTTER_TERRAIN || getThermalIntensity(x, y) > CLUTTER_TERRAIN || getDebrisIntensity(x, y) > CLUTTER_TERRAIN) n++;
     for (const cv of convoys) if ((cv.x - x) * (cv.x - x) + (cv.y - y) * (cv.y - y) < CONVOY_CLUTTER_R * CONVOY_CLUTTER_R) n += 2; // 第34弾: 輸送船の音に紛れる (誤差×2)
     return n;
 }
@@ -5204,22 +5271,17 @@ class Ship {
                 engSwitch: engineSwitchT > 0, sysEngine: this._sysEngineTimer > 0,
                 leak: { heat: sensorLeak('heat'), optic: sensorLeak('optic'), em: sensorLeak('em'), higgs: sensorLeak('higgs') },
                 hHere: _hHere, storm: getStormIntensity(this.x, this.y), thermal: getThermalIntensity(this.x, this.y),
+                links: signalLinks(this, playerDrones, true), regen: repairActive,
+                build: repairActive || this._beamHold > _frameCount ? 0 : techBuilding() ? TECH_BUILD_SIG_MULT : buildingTimer > 0 ? BUILD_SIG_MULT : 0,
+                jam: gameState.shipType === 'stealth' ? jamEmission(jamPulse, jamBurst, jamCont) : 0,
                 bottomed: isBottomed, pm: PM, wounded: this.hp / this.maxHp < WOUNDED_HP_FRAC, pulsePh: 0,
             });
             this.heatSig = _sg.heat; this.opticalSig = _sg.optic; this.emSig = _sg.em; this.higgsSig = _sg.higgs;
-            { let _nl = 0; for (const d of playerDrones) if (d.hp > 0 && !d._auto && (d.type === 'attack' || d.type === 'mech' || d.type === 'scout')) _nl++; // 第50弾: 通信中のドローンを母艦のAIで動かす分、自艦のEM/熱がわずかに上がる
-              if (_nl) { _nl = Math.min(4, _nl); this.emSig = Math.min(1, this.emSig + DRONE_LINK_SHIP_EM * _nl); this.heatSig = Math.min(1, this.heatSig + DRONE_LINK_SHIP_HEAT * _nl); } }
             this._sigDirB = _sg._dirB; this._sigDirV = _sg._dirV; this._dirEng = ENGINE_DIR[gameState.engineType] || null; // 第42弾: 向きのある推進の分
             if (this.hp / this.maxHp < WOUNDED_HP_FRAC) {
                 if (!this._woundedLogged) { this._woundedLogged = true; logMessage('WARN: 冷却材漏出 — 熱シグネチャを抑えられない。敵に追われやすい', 'warning-msg'); }
             } else this._woundedLogged = false;
 
-            // 潜航型ジャミング: 発動中はEM放射が増し逆探知されやすい(情報↔露出のトレードオフ)。タイマー減衰もここで。
-            if (gameState.shipType === 'stealth') {
-                if (jamPulse > 0)  this.emSig = 1;
-                else if (jamBurst > 0) this.emSig = Math.min(1, this.emSig + 0.4);
-                else if (jamCont)  this.emSig = Math.min(1, this.emSig + 0.25);
-            }
             if (jamBurst > 0)   jamBurst--;
             if (jamPulse > 0)   jamPulse--;
             if (jamPulseCD > 0) jamPulseCD--;
@@ -5242,13 +5304,6 @@ class Ship {
             if (repairActive) {
                 const _maxHp = { assault: 3500, stealth: 700, carrier: 2500 }[gameState.shipType] || 1500;
                 this.hp = Math.min(_maxHp, this.hp + REPAIR_RATE);
-                // 停止中は全センサーに脆弱 (艦種別シグネチャ増大)
-                // assault=装甲溶接→高熱+光学閃光 / stealth=電子修復→EM急騰 / carrier=複合システム→EM+ヒッグス
-                const _rSig = { assault: [0.38, 0.28, 0.22, 0.10], stealth: [0.15, 0.55, 0.08, 0.07], carrier: [0.22, 0.42, 0.14, 0.14] }[gameState.shipType] || [0.28, 0.35, 0.15, 0.10];
-                this.heatSig    = Math.min(1, this.heatSig    + _rSig[0] * REPAIR_SIG_MULT);
-                this.emSig      = Math.min(1, this.emSig      + _rSig[1] * REPAIR_SIG_MULT);
-                this.opticalSig = Math.min(1, this.opticalSig + _rSig[2] * REPAIR_SIG_MULT);
-                this.higgsSig   = Math.min(1, this.higgsSig   + _rSig[3] * REPAIR_SIG_MULT);
                 // 修復完了で自動解除
                 if (this.hp >= _maxHp) {
                     repairActive = false;
@@ -5264,14 +5319,10 @@ class Ship {
             if (this._beamHold > _frameCount) { this.currentSpeed = 0; this._baseTargetSpeed = 0; playerTickReloads(this); return; } // 第79弾: ビーム照射中は動けない
             // §3-6残: 建設中停止フロー (carrier が建設系ドローン展開中は完全停止 + シグネチャ増大)
             if (buildingTimer > 0 || techBuilding()) {
-                const _tb = techBuilding(), _bm = _tb ? TECH_BUILD_SIG_MULT : BUILD_SIG_MULT;
+                const _tb = techBuilding();
                 if (!_tb) buildingTimer--;
                 this.currentSpeed = 0;
                 this._baseTargetSpeed = 0;
-                this.heatSig    = Math.min(1, this.heatSig    + 0.20 * _bm);
-                this.emSig      = Math.min(1, this.emSig      + 0.30 * _bm);
-                this.opticalSig = Math.min(1, this.opticalSig + 0.10 * _bm);
-                this.higgsSig   = Math.min(1, this.higgsSig   + 0.08 * _bm);
                 if (!_tb && buildingTimer === 0) logMessage('DRONE: 建設完了 — 航行再開', 'system-msg');
                 return; // 移動・発射をスキップ
             }
@@ -5591,19 +5642,13 @@ class Ship {
             const _efx = shipFx(this);
             // 潜航型ジャミング: ジャミング半径内の敵は探知レンジが劣化する
             const jamDegrade = playerJamAtDistance(distToPlayer);
-            const _clN = playerClutter(); // 第18弾: 混信 — 周りに発信源が多いほど自艦を見分けにくい
             // 第21弾: 至近の直接探知 = 自機の有視界と同じ式 (居る場所の濃度で最大半径・視線の先の霧で遮られる)
             // 第39弾: 敵だけの補正 (セクターごとの+5%・自艦のAI配分で伸び縮み・ノードでの強化) は撤去 — 自艦の有視界と同じ
             // 第180弾: 自艦の有視界と同じ関数 (visionRadiusAt: 凪・サージ×0.6・センサー損傷×0.6・撹乱×0.7)。旧: 敵だけ 混信で ÷(1+0.25n)・サージ中×0.15・サージ後×1.5・撹乱×0.5 で、
             //   至近の撃ち合いで敵だけ相手を見失いやすかった (鏡合わせの記録: 1500u以内の実弾の斉射のうち自機COMは全て目視・敵は4割が目視できず推定へ)
             let myDetectRange = visionRadiusAt(this, this.x, this.y) * (1 - jamDegrade);
             // 第39弾: 受信の最大距離も自艦と同じ式 (15000u × 探知重視 × 居る場所の霧)。セクター補正は撤去
-            let sigRange = PASSIVE_BASE * _efx.rxRange * epm(this).rxRange * (ENEMY_CLASS[this.type] === 'stealth' ? STEALTH_RX_MULT : 1) * (1 - higgsHereDetect * 0.3) * (1 - jamDegrade);
-            // ヒッグスサージ: 敵の探知も対称に縮退/ブースト (プレイヤーと同じ物理法則)
-            if (surgePhase === 'active') sigRange *= SURGE_DETECT_MULT;
-            else if (surgePhase === 'after') sigRange *= SURGE_CLARITY_MULT;
-            if (this._sysSensorTimer > 0) sigRange *= SYS_SENSOR_RX; // センサー損傷 (自艦と同じ)
-            if (this._daze > 0) sigRange *= DAZE_SENSOR_MULT; // 第20弾: センサー撹乱 (有視界の分は visionRadiusAt)
+            const sigRange = passiveRange(this, higgsHereDetect) * (1 - jamDegrade);
 
             // 第39弾: 聴くのは自艦と同じく1秒ごと (直近1秒の最大値)。至近の直接探知 (見える) は毎フレーム
             const _listen = (_frameCount + this.uid * 13) % 60 === 0;
@@ -5690,12 +5735,13 @@ class Ship {
             // 第16弾: 敵が制圧したノードは敵の聴音局 (自機と対称)。ノードの近くで音を立てれば、敵は遠くからでも位置を掴む
             if (_listen && !playerSigDetected && this.type !== 'fighter' && player && player.hp > 0) {
                 for (const post of listeningPosts('enemy')) { // 第31弾: 敵のコロニーも聴音局 (8000u)
-                    const n = post.o, RR = post.R;
-                    const dn = Math.hypot(player.x - n.x, player.y - n.y);
-                    if (dn > RR) continue;
-                    let s0 = 0; for (const b of BANDS) s0 = Math.max(s0, sigToward(player, b, n.x, n.y)); // 第39弾: 自艦の聴音局 (relayListen) と同じ式 / 第42弾: 向き
-                    const sg = s0 * (1 - dn / RR) * (1 - getHiggsIntensity((player.x + n.x) / 2, (player.y + n.y) / 2) * 0.5);
-                    if (sg >= 0.12) { playerSigDetected = true; detectedSigStrength = Math.max(detectedSigStrength, sg * 0.6); _relayPost = { x: n.x, y: n.y, sig: sg }; break; }
+                    _relayPost = postObservation(post, player);
+                    if (_relayPost) {
+                        playerSigDetected = true;
+                        detectedSigStrength = _relayPost.sig;
+                        _hBand = _relayPost.band;
+                        break;
+                    }
                 }
             }
             // 第39弾 (オーナー: 自艦も敵も同じ法則): 敵の推定も方位の記録から解く (自艦と同じ solveFix / trackEstimate)。
@@ -5726,16 +5772,18 @@ class Ship {
                 } else if (_listen) {
                     // 聞こえた音の主 (自艦 or ノイズメーカー or 偽艦影)。敵には区別がつかない — 方位だけが手に入る
                     const _src = _noiseSrc || player;
-                    const conf = Math.max(0, Math.min(1, (detectedSigStrength - 0.15 * 0.5) / (1 - 0.075)));
+                    const conf = _relayPost ? _relayPost.conf : signalConfidence(detectedSigStrength, _hBand);
+                    // 敵側の単一追跡枠も、初回の方位を取るまでは未追跡。
+                    const tracked = _sa.obs.length > 0;
                     let ox = this.x, oy = this.y, sig;
-                    if (_relayPost && !_noiseSrc) { ox = _relayPost.x; oy = _relayPost.y; sig = (0.012 + 0.03 * (1 - Math.min(1, (_relayPost.sig - 0.12) / 0.5))) * clutterErrMult(_clN); }
-                    else sig = bearingSigma(conf, true, _efx, _noiseSrc ? 0 : _clN, _noiseSrc ? 1 : PM.ecm, _hNoise); // 第32弾: ECM / 第39弾: 経路の雑音
+                    if (_relayPost) { ox = _relayPost.x; oy = _relayPost.y; sig = _relayPost.sigma; }
+                    else sig = bearingSigma(conf, tracked, _efx, _noiseSrc ? 0 : clutterCount(player.x, player.y, player, _hBand), _noiseSrc ? 1 : PM.ecm, _hNoise);
                     // ジャミング: 方位が乱れる (旧: 位置にノイズを足していた)
                     if (gameState.shipType === 'stealth' && !_noiseSrc && ((jamBurst > 0 && distToPlayer < JAM_BURST_RADIUS) || (jamCont && distToPlayer < JAM_CONT_RADIUS))) sig *= jamBurst > 0 ? 3 : 2;
                     const ang = Math.atan2(_src.y - oy, _src.x - ox) + _gauss() * sig;
                     const _n0 = _sa.obs.length;
                     _addObs(_sa, ox, oy, ang, sig, detectedSigStrength, null, _relayPost && !_noiseSrc ? 'post' : undefined);
-                    { const _cpE = analysisPower('enemy', this); _sa.cp = _cpE; _sa.ana = (_sa.ana || 0) + anaRate(_cpE, conf, _sa.obs.length > _n0); } // 第29弾: 解析量 (自艦と同じ式・第72弾: 演算力×受け取りの質)
+                    { const _cpE = analysisPower('enemy', this); _sa.cp = _cpE; _sa.ana = (_sa.ana || 0) + anaRate(_cpE, conf, _sa.obs.length > _n0) * analysisShare(tracked, this._kHear); } // 第29弾: 解析量 (自艦と同じ式・第72弾: 演算力×受け取りの質)
                     solveFix(_sa);
                     const est = trackEstimate(_sa, 0);
                     if (est) {
@@ -6510,30 +6558,26 @@ class Ship {
             if (this._launchFlash > 0) this._launchFlash -= gameSpeedFactor;
             const _eSw = !_isF && this._engSwT > 0; // 第42弾: 敵もエンジンの切替中は推力ゼロ・EMが漏れる (自艦と同じ)
             const _sg = shipSignals(this, { cls: _isF ? '' : ENEMY_CLASS[this.type],
-                engine: _isF ? 'thermonuclear' : (this.engine || 'thermonuclear'), engineOn: !_eSw, engSwitch: _eSw,
+                engine: _isF ? 'thermonuclear' : (this.engine || 'thermonuclear'), engineOn: !_eSw && this._driftF !== _frameCount && !this._hiding, engSwitch: _eSw,
                 thrust: _thrusting ? (_isF ? Math.min(1, 0.04 + spd / Math.max(0.1, gameSpeedFactor) / ENEMY_FTR_SPEED) : thrustFrac(spd, ENEMY_CLASS[this.type] || 'assault')) : 0,
                 alloc: _isF ? { sensors: 0, ai: 0 } : { sensors: _al.sensors / 100, ai: _al.ai / 100 },
                 quiet: !!this._hiding || !!this._quietRun, still: !!this._hiding || this._driftF >= _frameCount - 2, ff: _ff, ft: this._fireFlashType, launch: _lf,
                 charge: this._eCharge > 0 ? _em.chargeLeak : 0, beamCool: this._bReload > 0, mslReload: this._mReload > 0,
-                comms: _frameCount - (this._commsF || -99) < 3 || (this.aiState === 'gathering' && this._capT > 0) || _frameCount < (this._hackUntil || 0), hackPulse: _frameCount < (this._hackBurstUntil || 0) ? (epm(this).hackEm || 1) : 0, hackLink: this._hackSess ? (epm(this).hackEm || 1) : 0,
+                comms: _frameCount - (this._commsF ?? -99) < 3 || (this.aiState === 'gathering' && this._capT > 0) || _frameCount < (this._hackUntil || 0), hackPulse: _frameCount < (this._hackBurstUntil || 0) ? (epm(this).hackEm || 1) : 0, hackLink: this._hackSess ? (epm(this).hackEm || 1) : 0,
                 repair: (this._kitT || 0) > 0, sysEngine: this._sysEngineTimer > 0, leak: _lk, assemble: !!this._asm,
                 hHere: higgsHere, storm: getStormIntensity(this.x, this.y), thermal: getThermalIntensity(this.x, this.y),
+                links: _isF ? 0 : signalLinks(this, enemies, false), build: this._techT > 0 ? TECH_BUILD_SIG_MULT : 0,
+                jam: jamEmission(this._jamP, this._jamB, this._jamC),
+                bottomed: !_isF && (!!this._quietRun || !!this._hiding) && spd < 0.05 && getDebrisIntensity(this.x, this.y) > BOTTOM_DEBRIS_MIN,
                 pm: _em, wounded: this.hp / this.maxHp < WOUNDED_HP_FRAC, pulsePh: this.uid * 37,
             });
             const _fm = _isF ? 0.5 : 1; // 艦載機は小さい
             this.heatSig = _sg.heat * _fm; this.opticalSig = _sg.optic * _fm; this.emSig = _sg.em * _fm; this.higgsSig = _sg.higgs * _fm;
             this._sigDirB = _isF ? null : _sg._dirB; this._sigDirV = _isF ? 0 : _sg._dirV; this._dirEng = _isF ? null : (ENGINE_DIR[this.engine] || null); // 第42弾
-            if (this._techT > 0) { // 第50弾B: Tech組み立て中は大量のシグネチャ (自艦と同じ倍率)
-                this.heatSig = Math.min(1, this.heatSig + 0.20 * TECH_BUILD_SIG_MULT); this.emSig = Math.min(1, this.emSig + 0.30 * TECH_BUILD_SIG_MULT);
-                this.opticalSig = Math.min(1, this.opticalSig + 0.10 * TECH_BUILD_SIG_MULT); this.higgsSig = Math.min(1, this.higgsSig + 0.08 * TECH_BUILD_SIG_MULT);
+            if (_isF) {
+                const kind = _eCtrlKind(this), firing = this.fireFlashTimer > 0;
+                for (const b of BANDS) this[SIG_SLOT[b]] = droneEmission(this, kind, b, firing);
             }
-            if (this._kind) { // 第50弾B: 敵のTech・哨戒機のシグネチャは自機のドローンと同じ値 (Drone.sigOf・通信途絶で増える)
-                const bs = { mech: [0.30, 0.26], scout: [0.14, 0.16], turret: [0.05, 0.14], boarder: [0.22, 0.12] }[this._kind] || [0.2, 0.15], au = this._auto ? 1 : 0;
-                this.heatSig = bs[0] * (1 + 1.2 * au); this.emSig = bs[1] * (1 + 1.2 * au) + 0.1 * au + (this._relay ? DRONE_RELAY_EM : 0);
-                this.opticalSig = this.fireFlashTimer > 0 ? 0.35 : 0.02; this.higgsSig = this._kind === 'scout' ? 0.03 : 0.05;
-            }
-            // 第89弾 (オーナー「敵だけ/自機だけの戦術はない・両方平等」): 敵の潜航型もジャミングを使う — 発動中はEMが増える (自艦と同じ値)
-            if (this._jamP > 0) this.emSig = 1; else if (this._jamB > 0) this.emSig = Math.min(1, this.emSig + 0.4); else if (this._jamC) this.emSig = Math.min(1, this.emSig + 0.25);
             if (this._jamB > 0) this._jamB--; if (this._jamP > 0) this._jamP--; if (this._jamPCD > 0) this._jamPCD--;
             if (coreMode) this._coreQuiet = !!this._quietRun;
             this._quietRun = false; // 潜伏中の移動で毎フレーム立て直す
@@ -7866,6 +7910,7 @@ function generateSector() {
     lures = []; pendingLure = null; // 第21弾
     generateFieldSignals(); sigZones = []; // 第31弾
     lootTraces = []; convoys = []; convoyNext = convoyWait(7200 + Math.floor(Math.random() * 7200)); // 第34弾: 最初の輸送船は2〜4分後 (第155弾: 出現頻度の設定で伸び縮み)
+    toggleSignalPanel(false);
     noiseMakers = []; smokeClouds = []; playerCoasting = false; boostT = 0; boostCD = 0; _flashScreen = 0; _xoEsc = null; // 第17弾
     huntStats = { startFrame: _frameCount, firstContact: -1, ambushes: 0, crits: 0, timesEngaged: 0, dmgDealt: 0, dmgTaken: 0, pings: 0 };
     matchRecStart(); // 第22弾: 試合の記録
@@ -9502,9 +9547,9 @@ function updateEnemyColonyCapture() {
         let near = null;
         for (const e of enemies) { if (e.hp > 0 && !e._dying && e.type !== 'fighter' && Math.hypot(e.x - st.x, e.y - st.y) < COLONY_HACK_R) { near = e; break; } }
         if (!near) { if (st.eHackP > 0) st.eHackP = Math.max(0, st.eHackP - 0.003); continue; }
+        near._commsF = _frameCount; // 競合で制圧が止まっても双方が通信。EMは次の船体更新で一度だけ合成。
         if (player && player.hp > 0 && Math.hypot(player.x - st.x, player.y - st.y) < COLONY_HACK_R) continue; // 双方が居る間は進まない
         st.eHackP = (st.eHackP || 0) + gameSpeedFactor / COLONY_HACK_TIME;
-        near._commsF = _frameCount; near.emSig = Math.max(near.emSig || 0, SIG_ACT.comms.em); // 第39弾: 通信の信号は自艦と同じ
         if (st.eHackP >= 1) {
             const was = st.owner;
             seatSfx('cap_done_colony', 0.9); st.owner = 'enemy'; st.hacked = false; st.eHackP = 0; st.hackP = 0;
@@ -9513,7 +9558,7 @@ function updateEnemyColonyCapture() {
             // 第26弾: 占有しただけでは回復も補給もしない (補給は _supply の流れで1つのコロニーにつき1回)
             matchRecEvent('colonyE', st.x, st.y, '敵がコロニーを占有' + (was === 'player' ? ' (自艦のを奪った)' : ''));
             if (was === 'player') { st._pObs = 'enemy'; logMessage('COLONY: コロニーとの通信途絶 — 敵に奪われた (占有' + coloniesOwned('player') + 'つ)', 'warning-msg'); sfxOr('alm_colony_lost', 'alert'); updateColonyIntel(true); comClueLost(st.x, st.y, COLONY_HACK_R, 'コロニー'); }
-            comThinkEvent('e', 'コロニーを占有 (' + coloniesOwned('enemy') + 'つ) — 自機の位置の手掛かりが増える', 'e' + near.uid);
+            comThinkEvent('e', 'コロニーを占有 (' + coloniesOwned('enemy') + 'つ) — 自機の信号を聴ける範囲が広がる', 'e' + near.uid);
         }
     }
 }
@@ -11945,7 +11990,7 @@ function enemyFieldPick(e, pers) {
         const d = Math.hypot(f.x - e.x, f.y - e.y);
         // 第39弾: 自機と同じ聴き方 (hearSource) で、聞こえた帯域の数から見分ける — 2帯域以上で聞こえれば「お宝らしい」・1帯域だけなら「自然らしい」
         // (自機の識別の手掛かり「1つの帯域だけ」と同じ。旧: 敵は正体を直接知っていた)。1帯域しか聴いていない敵には見分けられない
-        const h = hearSource(f, 'e' + e.uid, e.x, e.y, f.x, f.y, b => fieldSig(f, b), PASSIVE_BASE * shipFx(e).rxRange, enemyBands(e), bandGainE(e));
+        const h = hearSource(f, 'e' + e.uid, e.x, e.y, f.x, f.y, b => fieldSig(f, b), passiveRange(e), enemyBands(e), bandGainE(e));
         if (!h) continue;
         seen[f.sid] = true;
         const looksCache = enemyBands(e).length >= 2 ? h.nb >= 2 : Math.random() < 0.5;
@@ -11963,7 +12008,11 @@ function listeningPosts(side) {
     for (const n of resourceNodes) if (n.owner === side) out.push({ o: n, x: n.x, y: n.y, R: NODE_RELAY_RANGE, lbl: 'ノード' });
     for (const st of structures) if (st.type === 'colony' && st.owner === side) out.push({ o: st, x: st.x, y: st.y, R: COLONY_RELAY_RANGE, lbl: 'コロニー' });
     // 第36弾: 動く聴音局 / 第39弾: 聴ける距離は通信の強さに関係なく6000u (旧: 通信が弱いと半分まで縮んだ)。通信が弱いほど送られる方位の誤差が広がる (最大×2.5)
-    if (side === 'player') for (const d of playerDrones) if (d.type === 'scout' && d.hp > 0 && d._q >= DRONE_LINK_WEAK) out.push({ o: d, x: d.x, y: d.y, R: SCOUT_LISTEN_R, lbl: '哨戒機', src: 'd' + d._id, noise: 1 + 1.5 * Math.max(0, 1 - d._q / DRONE_LINK_STRONG) });
+    const own = side === 'player';
+    for (const d of own ? playerDrones : enemies) {
+        if ((own ? d.type : d._kind) !== 'scout' || d.hp <= 0 || d._dying || !(d._q >= DRONE_LINK_WEAK)) continue;
+        out.push({ o: d, x: d.x, y: d.y, R: SCOUT_LISTEN_R, lbl: '哨戒機', src: 'd' + (own ? d._id : d.uid), noise: 1 + 1.5 * Math.max(0, 1 - d._q / DRONE_LINK_STRONG) });
+    }
     return out;
 }
 function _maxBandSig(t, rx, ry) { let m = 0; for (const b of BANDS) m = Math.max(m, rx === undefined ? (sensorConfig[b].sig(t) || 0) : sigToward(t, b, rx, ry)); return m; } // 第42弾: 受け手の向き
@@ -12234,26 +12283,38 @@ function drawFieldSignals(ctx) {
     }
 }
 // 制圧したノード = 聴音局。周囲の機動する発信源の方位を送ってくる (観測点が増える = 交点が早く締まる)
+function postObservation(post, target) {
+    const {x, y, R} = post, d = Math.hypot(target.x - x, target.y - y);
+    if (d >= R) return null;
+    const pm = pathMedia(target.x, target.y, x, y);
+    let band = null, sig = 0;
+    for (const b of BANDS) {
+        const rb = R * terrainRxMul(x, y, b);
+        if (d >= rb) continue;
+        const v = sigToward(target, b, x, y) * (1 - d / rb) * pathAtten(pm, b);
+        if (v > sig) { sig = v; band = b; }
+    }
+    if (sig < 0.12) return null;
+    const conf = Math.min(1, (sig - 0.12) / 0.5);
+    const sigma = (0.012 + 0.03 * (1 - conf)) * clutterErrMult(clutterCount(target.x, target.y, target, band))
+        * (post.noise || 1) * pathNoise(pm, band);
+    return { x, y, band, sig, conf, sigma };
+}
 function relayListen() {
     for (const post of listeningPosts('player')) { // 第31弾: 占有したコロニーも聴音局 (8000u)
         const n = post.o, RR = post.R;
         for (const e of enemies) {
             if (e.hp <= 0 || e._dying || e.type === 'fighter') continue;
-            const d = Math.hypot(e.x - n.x, e.y - n.y);
-            if (d > RR) continue;
-            let s0 = 0;
-            for (const b of BANDS) s0 = Math.max(s0, sigToward(e, b, n.x, n.y)); // 第39弾: 直近1秒の最大値 (敵の聴音局と同じ) / 第42弾: 向き
-            const sig = s0 * (1 - d / RR) * (1 - getHiggsIntensity((e.x + n.x) / 2, (e.y + n.y) / 2) * 0.5);
-            if (sig < 0.12) continue;
-            const conf = Math.min(1, (sig - 0.12) / 0.5);
-            const sigma = (0.012 + 0.03 * (1 - conf)) * clutterErrMult(clutterCount(e.x, e.y, e)) * (post.noise || 1); // 第18弾: 混信 (第39弾: 哨戒機の通信の弱さ)
+            const obs = postObservation(post, e);
+            if (!obs) continue;
+            const { band, sig, conf, sigma } = obs;
             const ang = Math.atan2(e.y - n.y, e.x - n.x) + _gauss() * sigma;
             const sid = enemySid(e);
             if (!_contactLabels[sid]) _contactLabels[sid] = _contactLabelNext++;
             const sa = addBearingObs(sid, n.x, n.y, ang, sigma, sig, post.src ? '102,204,255' : '120,210,255', post.src || 'post');
             solveFix(sa); if (sid === lockedSignalId) applyTrackContact(e, sa); // 第36弾: 聴音局・哨戒機の方位だけでも推定円を出す
             passiveBearings.push({ ox: n.x, oy: n.y, angle: ang, halfWidth: Math.max(0.02, sigma * 2), range: RR, quality: conf,
-                color: '120,210,255', sensor: 'higgs', strength: sig, sensorLabel: '聴音局', bearingDeg: compassDeg(ang),
+                color: sensorConfig[band].r, sensor: band, strength: sig, sensorLabel: '聴音局・' + BAND_JP[band], bearingDeg: compassDeg(ang),
                 halfWidthDeg: Math.round(sigma * 360 / Math.PI), sourceId: sid, contactNo: _contactLabels[sid],
                 life: PASSIVE_BEARING_LIFE, maxLife: PASSIVE_BEARING_LIFE, relay: true });
             if (!n._heard || _frameCount - n._heard > 1800) {
@@ -12345,8 +12406,9 @@ function identStep(sid, tracked, nBands, sa, wOverride) {
 function identStepE(e, obj, truth, h, k) {
     const ids = e._B.idm || (e._B.idm = new Map());
     let id = ids.get(obj); if (!id) { id = { L: 0, n: 0, why: {} }; ids.set(obj, id); }
-    const cp = analysisPower('enemy', e), conf = Math.max(0, Math.min(1, (h.sig - 0.075) / (1 - 0.075)));
-    const w = Math.max(0.05, Math.min(2, cp / Math.max(1, k) * 2 * Math.min(1, 0.25 + anaQf(cp, conf) * 1.2)));
+    const cp = analysisPower('enemy', e), conf = signalConfidence(h.sig, h.band);
+    const tracked = !!e._sa?.obs?.length;
+    const w = Math.max(0.05, Math.min(2, cp * analysisShare(tracked, k) * 2 * Math.min(1, 0.25 + anaQf(cp, conf) * 1.2)));
     const ship = truth === 'ship';
     // 第200弾: 自機の identStep と同じ手掛かり・同じ重み (自然の信号は「1つの帯域だけ」・速度つきの解・探信の反響も)
     if ((h.nb || 1) >= 2) _identAdd(id, ship ? 0.22 : truth === 'small' ? -0.08 : truth === 'nature' ? -0.2 : -0.16, 0.40, w, truth === 'small' ? null : '帯域が平坦');
@@ -12428,13 +12490,9 @@ function checkPassiveDetection() {
     // 第39弾: 自艦も敵と同じ hearSource で聴く (経路の霧・嵐・熱雲・岩石帯で弱まり、方位の誤差が広がる)。強さは直近1秒の最大値
     const allContacts = [];
     for (const e of enemies) {
-        if (e.hp <= 0) continue;
-        if (e.type === 'fighter' && Math.hypot(e.x - px, e.y - py) > 2500) continue; // 艦載機は小さく静か — 近くでないと聴こえない (方位で追う相手ではない)
-        const _jm = e.type === 'fighter' ? null : shipJamAt(e, px, py); // 第89弾: 敵のジャミングの内では聞こえる距離が縮み、方位が乱れる (パルスの間は聞こえない)
-        const h = _jm && _jm.pulse ? null : hearSource(e, 'p', px, py, e.x, e.y, b => sigToward(e, b, px, py), range * (_jm ? 1 - _jm.deg : 1), sensorOrder, bandGainP);
-        if (h && _jm) h.noise *= _jm.mult;
+        const h = listenFromPlayer(e, range, sensorOrder);
         if (h) {
-            allContacts.push({ x: e.x, y: e.y, sig: h.sig, band: h.band, nb: h.nb, noise: h.noise, angle: Math.atan2(e.y - py, e.x - px), sourceId: enemySid(e), clN: e.type === 'fighter' ? 0 : clutterCount(e.x, e.y, e), ecm: epm(e).ecm });
+            allContacts.push({ x: e.x, y: e.y, sig: h.sig, band: h.band, nb: h.nb, noise: h.noise, angle: Math.atan2(e.y - py, e.x - px), sourceId: enemySid(e), clN: e.type === 'fighter' ? 0 : clutterCount(e.x, e.y, e, h.band), ecm: epm(e).ecm });
             if (huntStats && huntStats.firstContact < 0) huntStats.firstContact = _frameCount - huntStats.startFrame; // 戦闘詳報: 初接触
         }
         // 第39弾: 有視界で見えている相手は、その位置が「点の観測」になる (見失った後の推定の出発点。敵も同じ)
@@ -12473,14 +12531,14 @@ function checkPassiveDetection() {
     // 第249弾 (オーナー「ロックオンしていない信号も受信していれば同時に解析」): 追跡中=全力・それ以外は 0.6÷√(本数) ずつ並行して進む
     //   (旧: 演算力1を等分 — 追跡中0.5・残りは0.5を等分で、4本なら1本0.17しか進まなかった)。信号が多いほど1本あたりは遅くなる (囮の効き目は残る)
     const _nOther = Math.max(1, picks.length - (_hasLock ? 1 : 0));
-    const _shareOf = (sid) => (_hasLock && sid === lockedSignalId) ? 1 : 0.6 / Math.sqrt(_nOther);
+    const _shareOf = sid => analysisShare(_hasLock && sid === lockedSignalId, _nOther);
     for (const sid in _signalAnalysis) { // 記録が消えたら解析量も無し / 30秒聞こえなければ少しずつ薄れる
         const sa0 = _signalAnalysis[sid], lo0 = sa0.obs && sa0.obs[sa0.obs.length - 1];
         if (!lo0) sa0.ana = 0; else if (_frameCount - lo0.f > 1800) sa0.ana = (sa0.ana || 0) * 0.95;
     }
     for (const c of picks) {
-        const sc = sensorConfig[c.band], thr = sc.threshold, colorRgb = sc.r;
-        const conf = Math.max(0, Math.min(1, (c.sig - thr * 0.5) / (1 - thr * 0.5)));
+        const sc = sensorConfig[c.band], colorRgb = sc.r;
+        const conf = signalConfidence(c.sig, c.band);
         const tracked = c.sourceId === lockedSignalId;
         // 方位誤差(1σ, rad): 強い信号ほど・静かなほど・追跡(狭帯域処理)中ほど鋭い
         const sigma = bearingSigma(conf, tracked, playerFx(), c.clN, c.ecm, c.noise); // 第18弾: 混信 (第33弾: 敵のECM・第39弾: 経路の雑音・探知重視)
@@ -12508,7 +12566,7 @@ function checkPassiveDetection() {
         identStep(c.sourceId, tracked, c.nb || 1, sa, Math.max(0.05, Math.min(2, _anaB * _share * 2 * Math.min(1, 0.25 + _qf * 1.2)))); // 第23弾: 識別の手掛かり (第29弾: 演算力の取り分で速さが変わる)
         if (_sigIdent[c.sourceId]) _sigIdent[c.sourceId].band = c.band; // 第40弾: 一番よく聞こえた帯域 (自然の信号の種類の手掛かり)
         // 第221弾 (指示書D 段2): 相手モデルへの証拠 — 主対象の帯域サンプル (識別の確定度で重み付け) と、艦載機の信号を小型と判断した時の目撃
-        if (c.sourceId === lockedSignalId) { const _te2 = enemyBySid(c.sourceId); if (_te2 && _te2.type !== 'fighter') { const _inf = identInfo(c.sourceId); const _lv = { heat: 0, optic: 0, em: 0, higgs: 0 }; hearLevels(_te2, c.sourceId, player.x, player.y, _te2.x, _te2.y, b => sigToward(_te2, b, player.x, player.y), range, _lv, sensorOrder, bandGainP); _oppBandObs(oppRecP(c.sourceId), _lv, _inf.known ? _inf.p : 0, sensorOrder); } }
+        if (c.sourceId === lockedSignalId) { const _te2 = enemyBySid(c.sourceId); if (_te2 && _te2.type !== 'fighter') { const _inf = identInfo(c.sourceId); const _lv = { heat: 0, optic: 0, em: 0, higgs: 0 }; listenFromPlayer(_te2, range, sensorOrder, _lv); _oppBandObs(oppRecP(c.sourceId), _lv, _inf.known ? _inf.p : 0, sensorOrder); } }
         { const _fo = enemyBySid(c.sourceId); if (_fo && _fo.type === 'fighter' && _fo._home) { const _fid = _sigIdent[c.sourceId]; if (_fid && _fid.n >= IDENT_MIN_N && 1 / (1 + Math.exp(-_fid.L)) <= 0.4) oppDroneSeenP(_fo, false); } }
         if (tracked) {
             const _te = enemyBySid(c.sourceId);
@@ -13395,22 +13453,34 @@ function updateFreeBeam() {
     logMessage('WEP: ビーム座標射撃 — 次まで' + Math.round(player.beamReloadTimer / 60) + '秒 (霧に軌跡が残る)', 'warning-msg');
 }
 
-function calcAccuracy(dist, maxRange, distDecay0, higgsBlock) {
+function calcAccuracy(dist, maxRange, distDecay0, higgsBlock, alloc = genAlloc) {
     const distDecay = 1.0 - distDecay0 * (dist / maxRange);
-    const aiCoeff   = 0.5 + (genAlloc.ai / 100);
+    const aiCoeff   = 0.5 + (alloc.ai / 100);
     return Math.max(0.05, Math.min(1.0, distDecay * aiCoeff * (1 - higgsBlock * 0.5)));
 }
 
 // アクティブソナーの反響 = 「点」の観測。方位の記録とは別枠で推定位置の計算に強く効く (第15弾)
-function pingContact(e, acc, dist) {
-    acc = Math.min(1, acc * (1 + aiPrec('sensor') * AI_SENSOR_ACC));
+// 両陣営に渡す反響は同じ分布から取った観測点。結果に対象への参照・速度・真の座標を残さない。
+function sonarObservation(observer, target, band, range, directional) {
+    const dist = Math.hypot(target.x - observer.x, target.y - observer.y);
+    if (dist > range) return null;
+    const emit = sigToward(target, band, observer.x, observer.y);
+    if (emit < SONAR_MIN[band]) return { miss: 'quiet' };
+    if (!sonarReaches(observer.x, observer.y, target.x, target.y, range)) return { miss: 'fog' };
+    const fog = getHiggsIntensity((target.x + observer.x) / 2, (target.y + observer.y) / 2);
+    const alloc = observer === player ? genAlloc : observer.gen || GEN_FOCUS.balance;
+    const raw = calcAccuracy(dist, range, directional ? 0.5 : 0.6, fog, alloc) * sonarEmitAcc(emit, band);
+    const acc = Math.min(1, raw * (1 + aiPrec('sensor') * AI_SENSOR_ACC));
     const r = Math.max(120, (1 - acc) * 500 + dist * 0.02);
     const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * r * 0.5;
-    const px = e.x + Math.cos(a) * d, py = e.y + Math.sin(a) * d;
+    return { acc, ping: { x: target.x + Math.cos(a) * d, y: target.y + Math.sin(a) * d, r: r * 0.5, f: _frameCount } };
+}
+function pingContact(e, {acc, ping}) {
+    const {x: px, y: py} = ping, r = ping.r * 2;
     const sid = enemySid(e);
     if (!_signalAnalysis[sid]) _signalAnalysis[sid] = _newSignalAnalysis();
     const sa = _signalAnalysis[sid];
-    sa.ping = { x: px, y: py, r: r * 0.5, f: _frameCount };
+    sa.ping = ping;
     if (!_contactLabels[sid]) _contactLabels[sid] = _contactLabelNext++;
     solveFix(sa);
     if (!lockedSignalId && e.type !== 'fighter') window._lockSignal(sid); // 何も追跡していなければ反響した相手を追跡
@@ -13497,7 +13567,11 @@ function sonarEmitAcc(emit, band) { return Math.min(1, 0.5 + 0.5 * emit / (SONAR
 const SONAR_BANDS = ['heat', 'optic', 'em', 'higgs'];
 const SONAR_BAND_JP = { heat: '熱源', optic: '光', em: '電磁波', higgs: 'ヒッグス' }, SONAR_BAND_HEX = { heat: '#ffa03c', optic: '#3cffb4', em: '#e664ff', higgs: '#3cf0ff' }, SONAR_BAND_RGB = { heat: '255,160,60', optic: '60,255,180', em: '230,100,255', higgs: '60,240,255' };
 let sonarBand = null; // 選んだソナーの種類 (null=未選択 → 打てない)
-function sonarFieldBand(f) { return f.kind === 'cache' ? 'any' : f.kind === 'cloud' ? 'higgs' : f.kind === 'storm' ? 'em' : f.kind === 'vent' ? 'heat' : null; } // 自然の信号が出している帯域
+function fieldResponds(f, band) {
+    if (!f.on || fieldSig(f, band) <= 0) return false;
+    if (f.kind === 'wreck') return band === 'heat' || band === 'em';
+    return f.kind === 'cache' || FIELD_KINDS[f.kind]?.band === band;
+}
 function comSonarBand(c) { // 自機COM: 相手を最近聞いた帯域 / 無ければ順に回す
     if (c && c.heardBand && c.heardBandF !== undefined && _frameCount - c.heardBandF < 3600) return c.heardBand;
     c = c || {}; c.sonarRot = ((c.sonarRot || 0) + 1) % 4; return SONAR_BANDS[c.sonarRot];
@@ -13545,20 +13619,16 @@ function fireOmniSonar(power, band) {
     let detected = 0, quiet = 0, fogged = 0;
     enemies.forEach(e => {
         if (e.hp <= 0) return;
-        const dist = Math.hypot(e.x - player.x, e.y - player.y);
-        if (dist > omniRange) return;
-        const emit = sigPeak(e, band); // この種類の信号を出していなければ映らない
-        if (emit < SONAR_MIN[band]) { quiet++; return; }
-        if (!sonarReaches(player.x, player.y, e.x, e.y, omniRange)) { fogged++; return; } // 第74弾: 霧に遮られて届かない
-        const higgsBlock = getHiggsIntensity((e.x + player.x) / 2, (e.y + player.y) / 2);
-        const acc = calcAccuracy(dist, omniRange, 0.6, higgsBlock) * sonarEmitAcc(emit, band);
-        pingContact(e, acc, dist);
+        const obs = sonarObservation(player, e, band, omniRange, false);
+        if (!obs) return;
+        if (obs.miss === 'quiet') { quiet++; return; }
+        if (obs.miss) { fogged++; return; }
+        pingContact(e, obs);
         detected++;
     });
     for (const st of structures) if (st.type === 'derelict' && !st.discovered && (band === 'optic' || band === 'em') && sonarReaches(player.x, player.y, st.x, st.y, omniRange)) { st.discovered = true; logMessage('SONAR: 反響の中に難破船 — 海図に載せた', 'system-msg'); matchRecEvent('derFound', st.x, st.y, '難破船をソナーで発見'); } // 第44弾
-    // 第31弾: 嵐の放電・熱泉・漂流コンテナも小さく反響する (霧のゆらぎは反響しない)
     for (const f of fieldSignals) {
-        const fb = sonarFieldBand(f); if (!fb || (fb !== 'any' && fb !== band)) continue; // 第72弾: 熱泉=熱 / 嵐=EM / 霧のゆらぎ=ヒッグス / コンテナ=どれでも
+        if (!fieldResponds(f, band)) continue;
         const dist = Math.hypot(f.x - player.x, f.y - player.y);
         if (dist > omniRange) continue;
         if (!sonarReaches(player.x, player.y, f.x, f.y, omniRange)) continue; // 第74弾
@@ -13613,12 +13683,9 @@ function fireDirectionalSonar(targetAngle, power, band) {
         while (diff < -Math.PI) diff += Math.PI * 2;
         while (diff >  Math.PI) diff -= Math.PI * 2;
         if (Math.abs(diff) > halfAngle) return;
-        const emit = sigPeak(e, band); // 第72弾: その種類の信号を出していなければ映らない
-        if (emit < SONAR_MIN[band]) return;
-        if (!sonarReaches(player.x, player.y, e.x, e.y, maxRange)) return; // 第74弾: 霧に遮られて届かない
-        const higgsBlock = getHiggsIntensity((e.x + player.x) / 2, (e.y + player.y) / 2);
-        const acc = calcAccuracy(dist, maxRange, 0.5, higgsBlock) * sonarEmitAcc(emit, band);
-        pingContact(e, acc, dist);
+        const obs = sonarObservation(player, e, band, maxRange, true);
+        if (!obs?.ping) return;
+        pingContact(e, obs);
         detected++;
     });
     dirSonarCooldown = Math.round(300 * SP.cd);
@@ -18247,6 +18314,20 @@ function dogfightStep(f, tgt, vkey, vMax) {
     f.x += Math.cos(f.angle) * v; f.y += Math.sin(f.angle) * v;
     return { fire: gunOK, ax, ay, st: S.st };
 }
+const SIG_SLOT = { heat: 'heatSig', em: 'emSig', optic: 'opticalSig', higgs: 'higgsSig' };
+const DRONE_SIG = {
+    attack: { heat: 0.24, em: 0.18 }, mech: { heat: 0.30, em: 0.26 }, scout: { heat: 0.14, em: 0.16 },
+    build: { heat: 0.05, em: 0.14 }, boarder: { heat: 0.22, em: 0.12 }
+};
+function droneEmission(d, kind, b, firing) {
+    const base = DRONE_SIG[kind];
+    if (!base) return 0;
+    const au = d._auto ? 1 : 0;
+    if (b === 'heat') return base.heat * (1 + 1.2 * au);
+    if (b === 'em') return base.em * (1 + 1.2 * au) + 0.1 * au + (d._relay ? DRONE_RELAY_EM : 0);
+    if (b === 'optic') return firing ? 0.35 : 0.02;
+    return kind === 'scout' ? 0.03 : 0.05;
+}
 class Drone {
     constructor(type, x, y) {
         const spec = DRONE_SPEC[type] || DRONE_SPEC.attack;
@@ -18291,12 +18372,7 @@ class Drone {
     _senseAndLink() {
         if (!player) return;
         const dx = this.x - player.x, dy = this.y - player.y, dist = Math.hypot(dx, dy);
-        let q = dist <= DRONE_LINK_FULL ? 1 : Math.max(0, 1 - (dist - DRONE_LINK_FULL) / (DRONE_LINK_LOST - DRONE_LINK_FULL));
-        if (q > 0) {
-            let hs = 0;
-            for (let k = 1; k <= 8; k++) hs += getHiggsIntensity(player.x + dx * k / 9, player.y + dy * k / 9);
-            q = Math.max(0, q - (hs / 8) * DRONE_LINK_FOG);
-        }
+        let q = droneSignalQuality(player, this, dist);
         // 第50弾: 距離が離れすぎる・どちらかが濃い霧の中 → 通信途絶 = 内部AIの自動制御 / 第132弾: 占有したノード・コロニーの中継で制御下に戻る (敵のドローンと同じ droneLinkState)
         { const st = droneLinkState('player', this, player, playerDrones), au = st.auto;
           if (au !== this._auto && (this.type === 'attack' || this.type === 'mech' || this.type === 'scout')) {
@@ -18362,13 +18438,7 @@ class Drone {
         return this._sigOf0(b) * terrainTxMul(this.x, this.y, b);
     }
     _sigOf0(b) {
-        const base = { attack: { heat: 0.24, em: 0.18 }, mech: { heat: 0.30, em: 0.26 }, scout: { heat: 0.14, em: 0.16 }, build: { heat: 0.05, em: 0.14 }, boarder: { heat: 0.22, em: 0.12 } }[this.type];
-        if (!base) return 0;
-        const au = this._auto ? 1 : 0;
-        if (b === 'heat') return base.heat * (1 + 1.2 * au);
-        if (b === 'em') return base.em * (1 + 1.2 * au) + 0.1 * au + (this._relay ? DRONE_RELAY_EM : 0);
-        if (b === 'optic') return _frameCount - (this._fireF || -1e9) < 30 ? 0.35 : 0.02;
-        return this.type === 'scout' ? 0.03 : 0.05; // higgs: 小さな航跡
+        return droneEmission(this, this.type, b, _frameCount - (this._fireF ?? -1e9) < 30);
     }
     _nearestEnemy(range) {
         let best = null, bd = range;
@@ -19181,6 +19251,7 @@ function enemyScoutStep(f) {
     const dC = Math.hypot(carrier.x - f.x, carrier.y - f.y);
     const _ls = droneLinkState('enemy', f, carrier, enemies), au = _ls.auto; // 第132弾: 自機のドローンと同じ通信の状態 (中継つき)
     f._relay = _ls.relay; f._auto = au;
+    f._q = au ? 0 : Math.max(f._relay ? 0.8 : 0, droneSignalQuality(carrier, f, dC));
     if ((_frameCount + f.uid) % 6 === 0) {
         const { tgt } = _enemyDroneSees(f, DRONE_VIS.scout);
         f._seeT = tgt;
@@ -19346,6 +19417,13 @@ function droneRelayFor(side, d, drones) {
     for (const n of resourceNodes) tryR(n, (n[foe] || 0) > DRONE_RELAY_CONTEST);
     for (const st of structures) if (st.type === 'colony') tryR(st, false);
     return best;
+}
+function droneSignalQuality(carrier, d, dist) {
+    const q = dist <= DRONE_LINK_FULL ? 1 : Math.max(0, 1 - (dist - DRONE_LINK_FULL) / (DRONE_LINK_LOST - DRONE_LINK_FULL));
+    if (!q) return 0;
+    let hs = 0;
+    for (let k = 1; k <= 8; k++) hs += getHiggsIntensity(carrier.x + (d.x - carrier.x) * k / 9, carrier.y + (d.y - carrier.y) * k / 9);
+    return Math.max(0, q - (hs / 8) * DRONE_LINK_FOG);
 }
 function droneLinkState(side, d, carrier, drones) {
     if (d._overCap) return { auto: true, relay: null, dist: Math.hypot(d.x - carrier.x, d.y - carrier.y), over: true }; // 第198弾: 管制枠を超えた分は自動制御
@@ -19694,7 +19772,7 @@ function firePingFromEnemy(e, opt) { // opt={omni:true,power:'weak'}: 第126弾 
         logMessage(`AI: ソナー受信 — 指向性の探信を受けた。発信元は方位 ${compassDeg}° (照射の内に入った・方角は正確だ)`, 'warning-msg');
         threatObs.pingF = _frameCount; threatObs.pingAng = ang; // 第23弾: 観測できる兆候
     } else {
-        logMessage(`AI: ソナー受信 — 全周囲の探信を受けた。どこかの艦が探信した (正確な方角は分からない・約${Math.round(distP / 1000)}ku以内)`, 'warning-msg');
+        logMessage(`AI: ソナー受信 — 全周囲の探信を受けた。どこかの艦が探信した (方角・距離は不明)`, 'warning-msg');
         threatObs.pingF = _frameCount; threatObs.pingAng = null;
     }
     if (huntStats) huntStats.pings++;
@@ -19718,15 +19796,16 @@ function firePingFromEnemy(e, opt) { // opt={omni:true,power:'weak'}: 第126弾 
         e._B.noiseTainted = _isNoise ? e._B.est : null;
         e._B.fresh = Math.max(e._B.fresh, 0.85);
         logMessage(_isNoise ? '離脱: ノイズメーカーが敵の探信に反射 — 敵はそちらを掴んだ' : 'DECOY: デコイが偽エコー反射 — 敵ソナーを誤誘導', 'system-msg');
-    } else if (distP < ENEMY_PING_RANGE && _inCone && sigPeak(player, _eBand) < SONAR_MIN[_eBand]) {
-        // 第72弾: その種類の信号を出していない自艦は映らない (敵の探信を空振りさせられる)
-        logMessage('TAC: 敵の' + SONAR_BAND_JP[_eBand] + 'ソナーに自艦は映らなかった — ' + SONAR_BAND_JP[_eBand] + 'を出していない', 'system-msg');
-    } else if (distP < ENEMY_PING_RANGE && _inCone) {
-        // 濃いヒッグスに潜んでいれば反射が背景に埋もれる (第74弾: 経路の霧でも届く距離が縮む — 自艦のソナーと同じ式)
-        const hHere = getHiggsIntensity(player.x, player.y);
-        if (sonarReaches(e.x, e.y, player.x, player.y, ENEMY_PING_RANGE)) { // 第74弾: 自艦のソナーと同じ判定に揃えた (旧: 自機地点が0.5以上なら埋もれる＝敵だけ別の基準)
-            e._B.est = { x: player.x, y: player.y, vx: 0, vy: 0 }; // 第39弾: 反響は位置だけ (旧: 真の速さも渡していた)
-            if (e._sa) { e._sa.ping = { x: player.x, y: player.y, r: 250, f: _frameCount }; solveFix(e._sa); } e._B.guess = false;
+    } else if (_inCone) {
+        const obs = sonarObservation(e, player, _eBand, ENEMY_PING_RANGE, !!_dir);
+        if (!obs) return;
+        if (obs.miss === 'quiet') {
+            logMessage('TAC: 敵の' + SONAR_BAND_JP[_eBand] + 'ソナーに自艦は映らなかった — 反応が弱い', 'system-msg');
+        } else if (obs.ping) {
+            const { x, y } = obs.ping;
+            e._B.est = { x, y, vx: 0, vy: 0 };
+            if (e._sa) { e._sa.ping = obs.ping; solveFix(e._sa); }
+            e._B.guess = false;
             e._B.fresh = Math.max(e._B.fresh, 0.85);
             logMessage('WARN: 敵ソナーがこちらを捉えた — エコー反射', 'warning-msg');
         } else {
@@ -20031,13 +20110,14 @@ const THEORY = {
     },
 };
 // パッシブ受信の到達距離 (方位ウェッジ生成・受信レベル表示で共通)
-function passiveRange() {
-    // 第39弾: 受信の最大距離 15000u × 探知重視 × 部品 × 居る場所の霧 (敵と同じ式)
-    let range = PASSIVE_BASE * PM.rxRange * playerFx().rxRange * (gameState.shipType === 'stealth' ? STEALTH_RX_MULT : 1) * (player ? 1 - getHiggsIntensity(player.x, player.y) * 0.3 : 1);
-    if (surgePhase === 'active') range *= SURGE_DETECT_MULT;        // ヒッグスサージ: 敵味方対称に縮退
-    else if (surgePhase === 'after') range *= SURGE_CLARITY_MULT;   // 通過後は高感度
-    if (player && player._sysSensorTimer > 0) range *= SYS_SENSOR_RX; // センサー損傷 (敵も同じ)
-    if (player && player._daze > 0) range *= DAZE_SENSOR_MULT;      // 第20弾: センサー撹乱
+function passiveRange(ship = player, fog = ship ? getHiggsIntensity(ship.x, ship.y) : 0) {
+    const own = ship === player, cls = own ? gameState.shipType : ENEMY_CLASS[ship.type];
+    const parts = own ? PM : epm(ship);
+    let range = PASSIVE_BASE * parts.rxRange * shipFx(ship).rxRange * (cls === 'stealth' ? STEALTH_RX_MULT : 1) * (1 - fog * 0.3);
+    if (surgePhase === 'active') range *= SURGE_DETECT_MULT;
+    else if (surgePhase === 'after') range *= SURGE_CLARITY_MULT;
+    if (ship && ship._sysSensorTimer > 0) range *= SYS_SENSOR_RX;
+    if (ship && ship._daze > 0) range *= DAZE_SENSOR_MULT;
     return range;
 }
 // 第39弾: 航行モードの効果 (自艦は1フレームに1回、敵は配分が変わった時に作る)
@@ -20067,7 +20147,7 @@ function rxLevels(includeOff, all) {
     for (const e of enemies) {
         if (e.hp <= 0 || e._dying) continue;
         if (!all && rxKnown(enemySid(e))) continue;
-        hearLevels(e, 'p', px, py, e.x, e.y, b => sigToward(e, b, px, py), range, out, bands, bandGainP);
+        listenFromPlayer(e, range, bands, out);
     }
     for (const cv of convoys) { if (!all && rxKnown(cv.sid)) continue; hearLevels(cv, 'p', px, py, cv.x, cv.y, () => CONVOY_SIG, range, out, bands, bandGainP); } // 第34弾: 輸送船
     for (const f of fieldSignals) { if (!all && rxKnown(f.sid)) continue; hearLevels(f, 'p', px, py, f.x, f.y, b => fieldSig(f, b), range, out, bands, bandGainP); } // 第31弾: 自然/お宝の信号
@@ -25652,6 +25732,47 @@ function _ensureBandEls() {
     }
 }
 // 被探知状態 (上帯チップ)。静粛/デブリ擬態は同じチップに併記 (旧: フィールド上の文字列)
+// 各段階の差を開いた時だけ集計。乱数・履歴・相手の状態を一切読まない。
+function signalAudit(ship) {
+    const rows = [], prev = { heat: 0, optic: 0, em: 0, higgs: 0 };
+    const total = emitSigs(ship._signalInput, (label, out) => {
+        const delta = BANDS.map(b => { const v = out[b] - prev[b]; prev[b] = out[b]; return v; });
+        if (delta.some(v => v !== 0)) rows.push({ label, delta });
+    });
+    return { total, rows };
+}
+function updateSignalPanel() {
+    const panel = document.getElementById('sig-audit');
+    if (!panel || panel.hidden) return;
+    const ship = prpPov() || player;
+    if (!ship?._signalInput || ship.hp <= 0) { toggleSignalPanel(false); return; }
+    const { total, rows } = signalAudit(ship);
+    const row = (label, vs) => '<tr><td>' + label + '</td>' + vs.map(v => {
+        const n = Math.abs(v) * 100;
+        const value = !n ? '·' : n < 0.1 ? '&lt;0.1' : String(Math.round(n * 10) / 10);
+        return '<td class="' + (v < 0 ? 'cut' : !n ? 'zero' : '') + '">' + (v < 0 ? '−' : '') + value + '</td>';
+    }).join('') + '</tr>';
+    let html = '<table><thead><tr><th>発生源</th><th>熱</th><th>光</th><th>EM</th><th>HGS</th></tr></thead><tbody>' +
+        row('合計', BANDS.map(b => total[b])) + rows.map(r => row(r.label, r.delta)).join('') + '</tbody></table>';
+    const masked = BANDS.filter(b => terrainMasked(ship.x, ship.y, b));
+    if (masked.length) html += '<p>背景に紛れる帯域　' + masked.map(b => BAND_JP[b]).join('・') + '</p>';
+    if (coreMode) {
+        const bg = BANDS.filter(b => !masked.includes(b) && signalBackground(ship.x, ship.y, b));
+        if (bg.length) html += '<p>方位が乱れる帯域　' + bg.map(b => BAND_JP[b]).join('・') + '</p>';
+        if (ship._signalInput.ff > 0) html += '<p>発砲光は発射地点だけに発生。艦体の光には含めない。</p>';
+    }
+    const body = document.getElementById('sig-audit-body');
+    if (html !== body._last) { body.innerHTML = html; body._last = html; }
+}
+function toggleSignalPanel(open) {
+    const panel = document.getElementById('sig-audit');
+    if (!panel) return;
+    panel.hidden = !open;
+    document.getElementById('hud-expo')?.setAttribute('aria-expanded', String(open));
+    if (open) updateSignalPanel();
+}
+document.getElementById('hud-expo')?.addEventListener('click', () => toggleSignalPanel(document.getElementById('sig-audit').hidden));
+document.getElementById('sig-audit-close')?.addEventListener('click', () => toggleSignalPanel(false));
 function _updateExpoChip() {
     const exL = playerExposureLevel;
     const exTxt = _EXPO_JP[exL] + (isBottomed ? '・擬態' : playerCoasting ? '・機関停止' : boostT > 0 ? '・噴射' : silentRunning ? '・潜航' : powerStance === 'flank' ? '・全速' : '')
@@ -25689,7 +25810,7 @@ function updateTacStrip() {
         const hot = rx[b] >= 0.5;
         if (hot !== el.hot) { el.hot = hot; el.btn.classList.toggle('hot', hot); }
         const sc = sensorConfig[b];
-        const txv = Math.min(1, (sc.sig(player) || 0) * 0.5 / sc.threshold);
+        const txv = Math.min(1, sigPeak(player, b) * 0.5 / sc.threshold);
         const tw = Math.round(txv * 100);
         if (tw !== el.t && el.tx) { el.t = tw; el.tx.style.height = tw + '%'; }
         const txHi = txv >= 0.5;
@@ -26466,7 +26587,7 @@ function renderWorld() {
         if (playReplay) prpTick();
         if (_rfc % 3 === 0) { if (_pov) prpMinimap(_pov); else drawMinimap(); } // 第89弾: 描画の回数で数える (倍速では _frameCount が飛び、HUDがほとんど更新されなかった)
         if (_rfc % 10 === 0) updateEnvInfo();
-        if (_rfc % 8 === 0) { updateTacStrip(); _syncEscBtn(); } // 第200弾: 緊急離脱ボタン
+        if (_rfc % 8 === 0) { updateTacStrip(); updateSignalPanel(); _syncEscBtn(); } // 第200弾: 緊急離脱ボタン
         if (_rfc % 20 === 0) updateLandmarkBanner();
         if (_rfc % 12 === 0 && !_pov) renderSigList(); // 第167弾: 信号一覧
 

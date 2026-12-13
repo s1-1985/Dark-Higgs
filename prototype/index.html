@@ -14,7 +14,7 @@
     <link rel="manifest" href="manifest.webmanifest?v=165">
     <meta name="theme-color" content="#020a06">
     <!-- ?v= は game.js/style.css を変更するたびに必ず更新する (キャッシュバスティング) -->
-    <link rel="stylesheet" href="style.css?v=20261213-n260">
+    <link rel="stylesheet" href="style.css?v=20261213-n262">
     <link
         href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Share+Tech+Mono&family=Inter:wght@300;400;600&display=swap"
         rel="stylesheet">
@@ -32,6 +32,11 @@
 
         <!-- UI Overlay -->
         <div id="ui-layer">
+            <aside id="sig-audit" hidden aria-label="自艦の放射内訳">
+                <header><strong>自艦の放射</strong><span>現在値</span><button type="button" id="sig-audit-close" aria-label="放射内訳を閉じる">✕</button></header>
+                <div id="sig-audit-body"></div>
+                <footer>各帯域の最大出力を100とした値。− は抑制分。相手の受信状況は不明。</footer>
+            </aside>
             <!-- ═══ 第14弾: 横画面HUD — 上帯(状況) / 左列(地図+受信機) / 右列(行動) / 中央=フィールド ═══ -->
             <div id="hud-top">
                 <button class="tb-menu-btn btn" id="menu-btn" title="メニュー">
@@ -44,7 +49,7 @@
                     <span id="hud-hp-text">100%</span>
                 </div>
                 <button id="hud-parts" title="部品 (取り付け枠)。押すと一覧 — 付け替えは自分のコロニーのドックで">部品 0/5</button>
-                <span id="hud-expo" class="expo-0" title="脅威の兆候 (観測できたものだけ): 静穏 / 受信=信号を受けた / 照射=探信・照準波を受けた / 攻撃=被弾・ミサイル・ビームのチャージ"><i></i><b id="hud-expo-text">静穏</b></span>
+                <button type="button" id="hud-expo" class="expo-0" aria-expanded="false" aria-controls="sig-audit" title="押すと自艦の放射内訳を表示。脅威の兆候 (観測できたものだけ): 静穏 / 受信=信号を受けた / 照射=探信・照準波を受けた / 攻撃=被弾・ミサイル・ビームのチャージ"><i></i><b id="hud-expo-text">静穏</b></button>
                 <div id="xo-bar" class="xo-idle">
                     <span id="xo-dot"></span>
                     <span id="xo-label">AI</span>
@@ -924,7 +929,7 @@
     <div id="speed-picker" role="group" aria-label="倍速を選ぶ" hidden></div>
     <script src="view3d.js?v=20261128-world1"></script>
     <script src="sprite-stack.js?v=20261127c246"></script>
-    <script src="game.js?v=20261213-n261"></script>
+    <script src="game.js?v=20261213-n262"></script>
     <script>
     // アイコンボタン ↔ hidden select の同期
     function setupIconSelect(groupId, selectId) {

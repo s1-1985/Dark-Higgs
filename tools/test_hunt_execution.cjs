@@ -23,6 +23,8 @@ const {chromium} = require('playwright');
             _inStep = true;
             const e = enemies.find(q => q.type !== 'fighter');
             const sid = enemySid(e);
+            // COMのランダム装備に左右されず、以下で両方の注文を検証する。
+            applyWeaponSet(['missile', 'beam']);
             const P = {aggression:0.65, caution:0.3, stealth:0.6, greed:0.3};
             const updateHunt = () => comHunterStep(_com, P, {}, 1, 0.3, null, null);
             const prime = (s, weapon = 'missile') => {

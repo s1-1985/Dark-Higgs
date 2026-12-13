@@ -3419,3 +3419,33 @@ body.in-game #action-popover .act-icon-btn span { font-family: Orbitron, sans-se
 .core-result .cr-h { font-family: Orbitron, sans-serif; font-size: 30px; letter-spacing: 4px; }
 .core-result .cr-s { color: #def; font-size: 14px; margin-top: 4px; } .core-result .cr-n { font-family: var(--mono, monospace); font-size: 18px; margin-top: 6px; color: #fff; }
 @keyframes coreRes { from { transform: translate(-50%, -50%) scale(1.3); opacity: 0; } to { transform: translate(-50%, -50%) scale(1); opacity: 1; } }
+
+/* 第262弾。操作を止めずに出力の変化を読める自席の計器 */
+#hud-expo { font-family: inherit; cursor: pointer; pointer-events: auto; }
+#hud-expo::after { content: '▾'; }
+#hud-expo[aria-expanded=true]::after { content: '▴'; }
+body:not(.in-game) #sig-audit, #sig-audit[hidden] { display: none; }
+#sig-audit {
+    position: absolute; top: calc(var(--hud-top) + 4px); left: 50%; transform: translateX(-50%);
+    z-index: 50; width: min(352px, 94vw); max-height: calc(100% - var(--hud-top) - 12px);
+    overflow: auto; overscroll-behavior: contain; pointer-events: auto; touch-action: pan-y;
+    background: rgba(3,15,23,.97); border: 1px solid #306466; border-radius: 6px;
+    padding: 0 12px 10px; box-sizing: border-box; font: 12px/1.45 system-ui, sans-serif;
+    color: #dcebe9; font-variant-numeric: tabular-nums;
+}
+#sig-audit header { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; background: #030f17; }
+#sig-audit strong { font-size: 14px; }
+#sig-audit-close { margin-left: auto; height: 36px; width: 36px; color: #bcdfdd; background: none; border: none; cursor: pointer; }
+#sig-audit table { width: 100%; border-collapse: collapse; }
+#sig-audit th, #sig-audit td { text-align: right; padding: 3px 1px; border-bottom: 1px solid #193339; white-space: nowrap; }
+#sig-audit tr > :first-child { text-align: left; }
+#sig-audit tr:first-child td, #sig-audit th { font-weight: bold; }
+#sig-audit th:nth-child(2) { color: #ff9a73; }
+#sig-audit th:nth-child(3) { color: #6ffac7; }
+#sig-audit th:nth-child(4) { color: #d69fff; }
+#sig-audit th:nth-child(5) { color: #62dcff; }
+#sig-audit .cut { color: #82b5bb; }
+#sig-audit .zero { color: #436064; }
+#sig-audit p { margin: 7px 0 0; color: #ffc884; }
+#sig-audit footer, #sig-audit header span { font-size: 11px; color: #97b8bc; }
+#sig-audit footer { margin-top: 6px; }
