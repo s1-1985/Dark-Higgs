@@ -75,10 +75,36 @@ const cases = []; for (const [a, b] of pairs) for (const sd of SEEDS) cases.push
                     if (wakeRibbons.length > count) traces[args[3] === 'missile' ? 'missile' : 'ship']++;
                 };
             }
+            // 第261弾。目視の成立と、COMの行動処理が目視を読んだ時刻は別（再配置中など）。
+            const flash = { launches: 0, observed: 0, flashOnly: 0, beyondHull: 0, extraLight: 0, blocked: 0,
+                firstBy: null, firstF: null, firstLight: null, firstHull: null, firstRead: null, reply: null };
+            if (typeof coreRecordShot === 'function') {
+                const record = window.coreRecordShot;
+                window.coreRecordShot = function (ship) {
+                    const point = record(ship);
+                    flash.launches++;
+                    if (point) {
+                        flash.observed++;
+                        const ob = ship === player ? E0() : player;
+                        // 同一の発射と経路で、上限12,000uだと届かない件数。コア試作は攻撃型同士（妨害なし）。
+                        const d = Math.hypot(ob.x - point.x, ob.y - point.y);
+                        if (d > CORE.visMax) flash.beyondHull++;
+                        if (d > VIS_CLOSE && d > coreOpticalLimit(sightModifiers(ob, CORE.visMax),
+                            coreCloudDepth(ob, point, d))) flash.extraLight++;
+                        if (!(ship === player ? E0()._coreSees : ship.inVision)) flash.flashOnly++;
+                    } else flash.blocked++;
+                    if (flash.firstLight === null) flash.firstLight = !!point;
+                    return point;
+                };
+            }
             const timing = { p: null, e: null, fireP: null, fireE: null, first: null, lost: null, again: null };
             window.__coreShot = byP => {
                 timing[byP ? 'fireP' : 'fireE'] ??= _frameCount;
                 timing.first ??= byP ? 'p' : 'e';
+                if (flash.firstF == null) {
+                    flash.firstF = _frameCount;
+                    flash.firstBy = timing.first;
+                } else if (byP !== (flash.firstBy === 'p')) flash.reply ??= _frameCount - flash.firstF;
             };
             const step = window.stepWorld;
             let contact = false;
@@ -87,6 +113,11 @@ const cases = []; for (const [a, b] of pairs) for (const sd of SEEDS) cases.push
                 const e = E0();
                 if (!e || e.hp <= 0 || player.hp <= 0) return;
                 const pSee = e.inVision, eSee = e._sawPlayerF === _frameCount;
+                if (flash.firstF != null) {
+                    const dt = _frameCount - flash.firstF;
+                    if (flash.firstBy === 'p' ? e._coreSees : pSee) flash.firstHull ??= dt;
+                    if (flash.firstBy === 'p' ? eSee : pSee) flash.firstRead ??= dt;
+                }
                 if ((pSee || eSee) && timing.seeD == null)
                     timing.seeD = Math.round(Math.hypot(e.x - player.x, e.y - player.y));
                 if (pSee) timing.p ??= _frameCount;
@@ -138,7 +169,7 @@ const cases = []; for (const [a, b] of pairs) for (const sd of SEEDS) cases.push
             const rr = matchRecordData();
             amb.p = (huntStats ? huntStats.ambushes || 0 : 0) - amb0;
             const med = a => a.length ? a.slice().sort((x, y) => x - y)[a.length >> 1] : null;
-            return { name, timing, traces, frames: _frameCount, winner: rr.result.winner, score: coreScore, T, amb, sunk, dmed: med(dist), dmin: dist.length ? Math.min(...dist) : null, bMove: med(bright.mv), bStill: med(bright.st), pHp: Math.round(Math.max(0, player.hp)), eHp: E0() ? Math.round(E0().hp) : 0 };
+            return { name, timing, flash, traces, frames: _frameCount, winner: rr.result.winner, score: coreScore, T, amb, sunk, dmed: med(dist), dmin: dist.length ? Math.min(...dist) : null, bMove: med(bright.mv), bStill: med(bright.st), pHp: Math.round(Math.max(0, player.hp)), eHp: E0() ? Math.round(E0().hp) : 0 };
         }, [...c, F]);
         r.errors = errs.slice(0, 3); await p.close(); return r;
     }

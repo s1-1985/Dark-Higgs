@@ -26,6 +26,22 @@ for (const f of process.argv.slice(2)) {
         const tot = Object.keys(R[0].traces).map(k => [k, R.reduce((n, r) => n + r.traces[k], 0)]);
         console.log('  雲の航跡', Object.fromEntries(tot), '解析完了のある試合', R.filter(r => r.traces.shipDone || r.traces.missileDone).length);
     }
+    if (R.length && R.every(r => r.flash && r.timing)) {
+        const total = k => R.reduce((n, r) => n + (r.flash[k] || 0), 0);
+        const lead = R.filter(({ timing: t, flash: z }) => {
+            const a = t.p ?? Infinity, b = t.e ?? Infinity;
+            return z.firstF != null && Math.min(a, b) < z.firstF && z.firstF < Math.max(a, b);
+        });
+        const within = k => lead.filter(({ flash: z }) => z[k] != null && z[k] <= 2).length;
+        const observed = lead.filter(({ flash: z }) => z.firstLight).length;
+        const blind = lead.filter(({ flash: z }) => z.firstHull == null).length;
+        const reply = lead.filter(({ flash: z }) => z.reply != null && z.reply <= 1800).length;
+        console.log(`  先制${lead.length}件中、発射後2f以内に視界判定 ${within('firstHull')}・目視処理 ${within('firstRead')}、終了まで目視なし ${blind}、30秒以内の反撃 ${reply}`);
+        if (total('launches')) {
+            console.log(`  発砲光 ${total('observed')}/${total('launches')}（発射時に艦影なし ${total('flashOnly')}・実距離12,000u超 ${total('beyondHull')}）先制時 ${observed}/${lead.length}`);
+            if ('extraLight' in R[0].flash) console.log(`  同じ発射で光の上限を12,000uにすると届かない ${total('extraLight')}件`);
+        }
+    }
     if (R.length && R.every(r => r.timing)) {
         let ahead = 0, before = 0, opens = 0, hits = 0, instant = 0, shots = 0, reply = 0, again = 0;
         let unseen = 0, sameFrame = 0, firstImpact = 0, decision = 0, exposed = 0;

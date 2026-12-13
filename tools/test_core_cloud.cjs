@@ -25,6 +25,7 @@ const { chromium } = require('playwright');
             player.x = x; player.y = e.y = y; e.x = x + 5000;
             isBottomed = false; e._hiding = e._coreQuiet = false;
             const bright = { optic: 0.049, heat: 0 }, dark = { optic: 0.013, heat: 0 };
+            delete player._coreHull; delete e._coreHull;
             player._sigPk = dark; e._sigPk = bright;
             higgsGrowth = 0; higgsGrid.fill(0);
             check(coreSightPair(e, 5000, 0) && !e._coreSees, '暗い艦が先に発見');
@@ -33,11 +34,58 @@ const { chromium } = require('playwright');
             e._sigPk = bright; higgsGrid.fill(0.3);
             check(Math.abs(coreCloudDepth(player, e, 5000) - 1.5) < 1e-5, '薄い雲の積分');
             check(!coreSightPair(e, 5000, 0) && !e._coreSees, '長い雲で双方遮蔽');
+            higgsGrid.fill(0.2);
+            check(!coreSightPair(e, 5000, 0) && !e._coreSees &&
+                coreFlashVisible(player, e, 5000, 0) && coreFlashVisible(e, player, 5000, 0),
+                '濃度20%が5,000u続く場合、艦影は消えても光が届く');
             e.x = x + 450; higgsGrid.fill(1);
             check(coreSightPair(e, 450, 0) && e._coreSees, '至近');
             player._opticBlind = 1;
             check(!coreSightPair(e, 450, 0) && e._coreSees, '光学妨害');
             player._opticBlind = 0;
+            // 明るい艦を置いても、12,000uを超えると発射地点だけが分かる。
+            higgsGrid.fill(0);
+            e.x = x + 18001;
+            check(!coreRecordShot(e) && !coreRecordShot(player), '18,000uを超えると光も届かない');
+            e.x = x + 18000;
+            check(!coreSightPair(e, 18000, 0) && !e._coreSees, '遠方の艦影は見えない');
+            e.inVision = false;
+            const f = _frameCount;
+            check(coreRecordShot(e) && coreRecordShot(player), '両陣営の発砲光が18,000uまで届く');
+            coreReceiveShot(player, e, false); coreReceiveShot(e, player, false);
+            check(!coreFlashMark(player) && !coreFlashMark(e), '同フレームには先読みしない');
+            e.x -= 900; player.y += 500;
+            _frameCount++;
+            updateVisionLockOn();
+            const seenP = coreFlashMark(player), seenE = coreFlashMark(e);
+            check(seenP?.x === x + 18000 && seenE?.y === y && seenE.f === f, '発射位置を双方が記憶');
+            check(Object.keys(seenP).sort().join() === 'f,x,y' && !playerLockInfo(e).full &&
+                !e._coreSees && !e.detectionTimer, '光から現在地・速度・完全ロックは得られない');
+            check(_signalAnalysis[enemySid(e)].ping.x === seenP.x && e._sa.ping.y === seenE.y &&
+                e._B.est && e._B.est.vx === 0 && e._B.est.vy === 0, '双方の推定に同じ発光記録を使用');
+            e.x -= 900; player.y += 500;
+            _frameCount++;
+            updateVisionLockOn(); renderWorld();
+            check(coreFlashMark(player).x === x + 18000 && coreFlashMark(e).y === y &&
+                _signalAnalysis[enemySid(e)].ping.f === f, '発光点は艦の移動に追随しない');
+            _frameCount = f + TMA_KEEP;
+            check(!coreFlashMark(player) && !coreFlashMark(e), '古い記録は消える');
+            player.y = y; e.x = x + 5000;
+            higgsGrid.fill(0.3);
+            check(!coreRecordShot(e) && !coreRecordShot(player), '濃度30%が5,000u続けば発光も遮られる');
+            higgsGrid.fill(0); player._opticBlind = 1;
+            check(!coreRecordShot(e), '光学無効時は発光を観測しない');
+            player._opticBlind = 0;
+            coreRecordShot(e); _frameCount++; coreReceiveShot(player, e, true);
+            check(!coreFlashMark(player), '新しい目視を優先');
+            for (const ft of ['kinetic', 'missile']) {
+                const ship = {};
+                const base = {engine:'higgs',engineOn:false,still:true,ft};
+                const quiet = emitSigs(base), shot = shipSignals(ship, {...base,ff:1});
+                check(coreSkyRange(ship) === coreRangeForLight(quiet.optic + quiet.heat * 0.5) &&
+                    shot.heat > quiet.heat && shot.optic === quiet.optic, ft + 'の閃光と排熱が分離する');
+            }
+            e.x = x + 450; _frameCount = f;
             const load = kind => coreTrailLoad(kind, 1, 0);
             check(load('photon') < load('pulse') && load('photon') < load('higgs'), 'フォトンの痕跡');
             const emission = engine => emitSigs({engine, engineOn: true, thrust: 0.04, hHere: 0});

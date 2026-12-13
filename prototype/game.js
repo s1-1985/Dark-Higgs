@@ -79,7 +79,7 @@ const CORE = {
     quietMul: 0.2, computeMul: 0.3, mslLaunchMul: 0.15, ambushMul: 5.0, mslRange: 6000, // quietMul は機関停止・潜伏で漂う時だけ (潜航で動く時は通常の 0.55)
     propMul: 1.6,                             // 動く艦の推進の信号 (全周・×1.6)。止まって漂えば quietMul で消える
     seekAt: 1000, seekR: 1800,                // 魚雷の終末シーカー: 狙った点の1000u手前から、1800u以内の艦を捕まえる (通常 650u・900u)
-    visMax: 12000, visSaturation: 0.05, // 第260弾・C案。下限は VIS_CLOSE、濃度100%の1000uで光学距離1
+    visMax: 12000, flashMax: 18000, visSaturation: 0.05, // 第260弾・C案。下限は VIS_CLOSE、濃度100%の1000uで光学距離1
     spawnDist: 16000, spawnVar: 3000,         // 開始の距離 (旧 28000〜38000)
     colonyR: 5000, colonies: 3,               // 中央から5000uの三角に3つ
     scoreWin: 450, timeLimit: 54000,          // 第256弾: 450点か15分 (旧 300点・10分 — 移動が遅く倍速にすると体感1分で決着した)
@@ -91,6 +91,7 @@ let coreScore = { p: 0, e: 0, f: 0 };
 // 第260弾: C案。観測時にだけ両艦の位置から求める。COMへ渡すのは目視の成否だけ。
 // 中点則で両端を同じ重みで扱う。1対1では両方向で積分を共有する。
 function coreSkyRange(t) {
+    t = t._coreHull || t;
     return coreRangeForLight(sigPeak(t, 'optic') + 0.5 * sigPeak(t, 'heat'));
 }
 function coreRangeForLight(b) {
@@ -117,6 +118,94 @@ function coreSightPair(e, d, jam) {
     const h = d <= VIS_CLOSE || d > Math.max(p, q) ? 0 : coreCloudDepth(player, e, d);
     e._coreSees = q > 0 && d <= coreOpticalLimit(q, h);
     return p > 0 && d <= coreOpticalLimit(p, h);
+}
+// 第261弾。発砲の光は静止した一度の点観測。発射後の排熱・電波は従来どおり聴音できる。
+// 艦体の目視用ピークには発砲分を含めず、機関・損傷などの実際の明るさだけを使う。
+function shipSignals(ship, o) {
+    const sig = emitSigs(o);
+    if (!coreMode) return sig;
+    const body = o.ff > 0 ? emitSigs({ ...o, ff: 0 }) : sig;
+    const hull = ship._coreHull || (ship._coreHull = {});
+    hull.opticalSig = body.optic;
+    hull.heatSig = body.heat;
+    sigPeakUpdate(hull);
+    sig.optic = body.optic; // 発砲光が艦と一緒に動く光源になるのを防ぐ
+    return sig;
+}
+function coreFlashVisible(observer, origin, d, jam) {
+    if (observer._opticBlind > 0 || jam >= 1) return false;
+    const r = sightModifiers(observer, CORE.flashMax) * (1 - jam);
+    return d <= r && (d <= VIS_CLOSE || d <= coreOpticalLimit(r, coreCloudDepth(observer, origin, d)));
+}
+// コア試作は1対1。斉射の単位で呼び、相手側に渡すデータは観測した過去の一点だけ。
+function coreRecordShot(ship) {
+    const own = ship === player;
+    const ob = own ? enemies.find(q => q.hp > 0 && !q._dying && q.type !== 'fighter') : player;
+    if (!ob || ob.hp <= 0) return null;
+    const d = Math.hypot(ship.x - ob.x, ship.y - ob.y);
+    const jam = own ? playerJamAtDistance(d) : shipJamAt(ship, ob.x, ob.y)?.deg || 0;
+    if (!coreFlashVisible(ob, ship, d, jam)) return null;
+    // 発射順で同じフレームの判断が変わらないよう、次の観測時に両側へ渡す。
+    ob._pendingFlash = { x: ship.x, y: ship.y, f: _frameCount };
+    return ob._pendingFlash;
+}
+function coreReceiveShot(ob, target, seen) {
+    const p = ob._pendingFlash;
+    if (seen && ob._flashMark) ob._flashMark = null;
+    if (!p || p.f >= _frameCount) return;
+    ob._pendingFlash = null;
+    if (seen) return; // より新しい目視が優先
+    ob._flashMark = p;
+    const own = ob === player;
+    const sa = own ? (_signalAnalysis[enemySid(target)] ||= _newSignalAnalysis()) :
+        (ob._sa ||= Object.assign(_newSignalAnalysis(), { who: ob }));
+    // 既存の目視点と同じ誤差。観測時刻を固定し、速度も進路も発光からは得ない。
+    sa.ping = { ...p, r: 200, src: 'flash' };
+    solveFix(sa);
+    if (own) {
+        applyTrackContact(target, sa);
+        const deg = compassDeg(Math.atan2(p.y - ob.y, p.x - ob.x));
+        ringMarkBearing(deg, '#ffbf64');
+        logMessage('発砲光　方位' + deg + '°　発射地点を記録。艦影は未確認', 'warning-msg');
+    } else {
+        const est = trackEstimate(sa);
+        ob._B.sa = sa;
+        if (est) {
+            ob._B.est = { x: est.x, y: est.y, vx: est.vx || 0, vy: est.vy || 0 };
+            ob._B.r = est.r; ob._B.guess = false; ob._B.fresh = 1;
+            ob._B.noiseTainted = null; ob._B.intel = null;
+        }
+    }
+    if (comDemo) comThinkEvent(own ? 'p' : 'e', '発砲光の位置を記録。艦影は未確認', own ? undefined : 'e' + ob.uid);
+}
+function coreFlashMark(ob) {
+    const p = ob && ob._flashMark;
+    return p && _frameCount - p.f < TMA_KEEP ? p : null;
+}
+function drawCoreFlash(ctx, ob) {
+    const p = coreFlashMark(ob);
+    if (!p) return;
+    const age = _frameCount - p.f, t = Math.min(1, age / 90);
+    ctx.save();
+    ctx.translate(p.x, p.y); ctx.scale(1 / camera.zoom, 1 / camera.zoom);
+    ctx.strokeStyle = '#ffbf64'; ctx.lineWidth = 1.5;
+    if (t < 1) {
+        ctx.globalAlpha = 1 - t;
+        ctx.fillStyle = '#fff2bb'; ctx.beginPath();
+        for (let i = 0; i < 16; i++) {
+            const r = i % 2 ? 4 : (i % 4 ? 14 : 28) * (1 - t);
+            ctx.lineTo(r * Math.cos(i * Math.PI / 8), r * Math.sin(i * Math.PI / 8));
+        }
+        ctx.closePath(); ctx.fill(); ctx.beginPath(); ctx.arc(0, 0, 8 + t * 38, 0, 2 * Math.PI); ctx.stroke();
+    }
+    ctx.globalAlpha = 1 - age / TMA_KEEP;
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+        ctx.moveTo(5, 0); ctx.lineTo(11, 0); ctx.rotate(Math.PI / 2);
+    }
+    ctx.stroke();
+    queueTag(p.x, p.y, '発射地点', Math.floor(age / 60) + '秒前', '#ffbf64', 'top', ctx.globalAlpha);
+    ctx.restore();
 }
 // 描画用の明るい対象の限界。暗い艦の有無はこのマスクから推測しない。
 // 既存の近距離の視野は地形・局所操作用に保つ。遠景の96本は描画時だけ更新する。
@@ -183,6 +272,7 @@ function coreBriefShow() {
         '<ul><li>中央のコロニー3つ。<b>占有したコロニー1つにつき毎秒1点</b> (600u以内に8秒・相手が居ると進まない)</li>' +
         '<li><b>' + CORE.scoreWin + '点</b>か<b>' + Math.round(CORE.timeLimit / 3600) + '分</b>で多い方の勝ち。撃沈しても勝ち</li>' +
         '<li>明るい艦は最大12,000u先から見える。薄い雲も長く重なれば視線を遮る。機関停止で露出を抑えられる。</li>' +
+        '<li>発砲光は最大<b>18,000u</b>先に届く。光だけ見えたら発射地点と経過秒数を表示。</li>' +
         '<li>雲の中では艦も魚雷も航跡を残す。対応帯域で古い跡を拾うとAIが解析。出力を上げると速くなる。<b>来た方角 → 進んだ方角</b>を表示。フォトンは跡が薄く光は強い。</li>' +
         '<li>魚雷は射程' + CORE.mslRange + 'u・気付かれる前に当てれば×' + CORE.ambushMul + '</li></ul>' +
         '<button class="btn" id="cb-ok">了解</button>');
@@ -2555,6 +2645,13 @@ function updateVisionLockOn() {
         const seen = coreMode ? coreSightPair(e, dist, _vj ? _vj.deg : 0) :
             dist <= visionReachAt(Math.atan2(e.y - player.y, e.x - player.x)) * (_vj ? 1 - _vj.deg : 1) &&
             !(lullSheltered(e) && dist > BASE_VISION_RADIUS);
+        if (coreMode) {
+            // 再配置中に判断を休止した艦でも、前の完全ロックは残さない。
+            if (!e._coreSees) e.detectionTimer = 0;
+            e.inVision = seen;
+            coreReceiveShot(player, e, seen);
+            coreReceiveShot(e, player, e._coreSees);
+        }
         if (seen || droneSeesStrong(e)) {
             e.inVision = true;
             if (!(_sigIdent[enemySid(e)] && _sigIdent[enemySid(e)].sure)) identSure(enemySid(e), true); // 第23弾: 見えた=識別確定
@@ -4790,6 +4887,7 @@ function playerFireWeapon(s, target, wType, lk) {
     }
     s.weaponType = wType;
     s._fireFlash = 90; s._fireFlashType = wType; s._lastFireType = wType; s._lastFireF = _frameCount; // 第22弾: 敵は撃たれた兵装で機動を選ぶ
+    if (coreMode) coreRecordShot(s);
     matchRecEvent('fireP', s.x, s.y, '自艦: ' + _WPN_JP[wType] + 'を撃つ' + (lk && lk.full ? ' (有視界)' : ' (推定点へ)'));
     if (wType === 'beam') s._beamDrain = BEAM_DRAIN_DUR; // ビームはジェネレータを食う: 発射後しばらく機関出力が落ちる
     shotSound(wType, s.x, s.y);
@@ -5095,7 +5193,7 @@ class Ship {
                 this._beamCharge = Math.max(0, this._beamCharge - 2 * gameSpeedFactor);
                 if (this._beamCharge === 0) this._chargeLogged = false;
             }
-            const _sg = emitSigs({ cls: gameState.shipType,
+            const _sg = shipSignals(this, { cls: gameState.shipType,
                 engine: gameState.engineType, engineOn: !(playerCoasting || engineSwitchT > 0),
                 thrust: boostT > 0 ? 1 : thrustFrac(_spd, gameState.shipType),
                 alloc: { sensors: genAlloc.sensors / 100, ai: genAlloc.ai / 100 },
@@ -6112,20 +6210,23 @@ class Ship {
                     if (wType === 'kinetic' && this.ammoK !== undefined) { this.ammoK--; if (this._kMag === undefined) this._kMag = epm(this).kinMag; if (--this._kMag <= 0 || this.ammoK <= 0) this._kReload = KINETIC_RELOAD_TIME * epm(this).kinReload * shipFx(this).reload; }
                     else if (wType === 'missile' && this.ammoM !== undefined) { this.ammoM--; this._mReload = MISSILE_RELOAD_TIME * epm(this).mslReload * shipFx(this).reload; }
                     else if (wType === 'beam') { this._bReload = BEAM_RELOAD_TIME * epm(this).beamReload * shipFx(this).reload; this._eCharge = 0; this._beamHold = _frameCount + BEAM_HOLD_F; }
-                    this.fireFlashTimer = 120;
+                    if (coreMode) coreRecordShot(this);
+                    else this.fireFlashTimer = 120;
                     this._fireFlash = 90; this._fireFlashType = wType; // 第39弾: 発砲の信号は自艦と同じ (emitSigs)
                     this._lastFireType = wType; this._lastFireF = _frameCount; // 第22弾: 自機(COM)は撃たれた兵装で機動を選ぶ
                     if (this.type !== 'fighter') matchRecEvent('fireE', this.x, this.y, '敵: ' + _WPN_JP[wType] + 'を撃つ (推定点まで' + Math.round(distToBelief / 100) * 100 + 'u)');
-                    this.visible = true;
-                    const sigLabel = { kinetic: '銃口炎[光学]', missile: '推進炎[熱源+EM]', beam: 'EMパルス[EM+光学]' };
-                    effects.push({ x: this.x, y: this.y, r: 0, maxR: 200, a: 0.9, c: '#ff4d4d', type: 'circle' });
-                    logMessage(`WARNING: 敵艦発砲 — ${sigLabel[wType]||''}シグネチャ捕捉。`, 'warning-msg');
+                    if (!coreMode) {
+                        this.visible = true;
+                        const sigLabel = { kinetic: '銃口炎[光学]', missile: '推進炎[熱源+EM]', beam: 'EMパルス[EM+光学]' };
+                        effects.push({ x: this.x, y: this.y, r: 0, maxR: 200, a: 0.9, c: '#ff4d4d', type: 'circle' });
+                        logMessage(`WARNING: 敵艦発砲 — ${sigLabel[wType]||''}シグネチャ捕捉。`, 'warning-msg');
+                    }
                     comThinkEvent('e', '推定点へ' + _WPN_JP[wType] + 'を撃つ (' + Math.round(distToBelief / 100) * 100 + 'u先・確信' + _pct(this._B.fresh) + (desperate ? '・後退しながら' : '') + ')', 'e' + this.uid);
                     // 第16弾: 撃ったら必ず位置を変える (全艦種・ファイター除く)。撃てば位置を教えるのは自機と同じ —
                     // 撃った場所に留まらない。ミサイル/ビーム=推定方位と直交する方向へ1800〜3000u (霧を選ぶ) /
                     // 実弾=近接戦は続けたまま横へ600〜900u跳ぶ。旧: 間合いを取る艦種だけで、攻撃型は撃った場所で殴り続けた
                     // 第22弾: 撃ったら移動は「遠くから撃って、相手に見られていない時」だけ (霧へ移る)。近接の撃ち合いでは機動を続ける
-                    if (this.type !== 'fighter' && wType !== 'kinetic' && distToBelief > 2500 && !this.inVision) this._relocateAfterFire(true, Math.atan2(aimY - this.y, aimX - this.x), desperate || outmatched);
+                    if (this.type !== 'fighter' && wType !== 'kinetic' && distToBelief > 2500 && (coreMode ? !this._coreSees : !this.inVision)) this._relocateAfterFire(true, Math.atan2(aimY - this.y, aimX - this.x), desperate || outmatched);
                     } // _canShoot
                 } else if (!ENEMY_CLASS[this.type]) {
                     // 艦種別の機動 (ドクトリン) を性格とHP状況で変調。第22弾: 艦載機だけ (戦艦は上の combatManeuver)
@@ -6408,7 +6509,7 @@ class Ship {
             const _lf = this._launchFlash > 0 ? this._launchFlash / 60 : 0;
             if (this._launchFlash > 0) this._launchFlash -= gameSpeedFactor;
             const _eSw = !_isF && this._engSwT > 0; // 第42弾: 敵もエンジンの切替中は推力ゼロ・EMが漏れる (自艦と同じ)
-            const _sg = emitSigs({ cls: _isF ? '' : ENEMY_CLASS[this.type],
+            const _sg = shipSignals(this, { cls: _isF ? '' : ENEMY_CLASS[this.type],
                 engine: _isF ? 'thermonuclear' : (this.engine || 'thermonuclear'), engineOn: !_eSw, engSwitch: _eSw,
                 thrust: _thrusting ? (_isF ? Math.min(1, 0.04 + spd / Math.max(0.1, gameSpeedFactor) / ENEMY_FTR_SPEED) : thrustFrac(spd, ENEMY_CLASS[this.type] || 'assault')) : 0,
                 alloc: _isF ? { sensors: 0, ai: 0 } : { sensors: _al.sensors / 100, ai: _al.ai / 100 },
@@ -12702,7 +12803,7 @@ function hudKeepOut() {
     if (_koCache.f === _rfc && _koCache.v) return _koCache.v;
     const K = { c: [], s: [], r: [], t: [] };
     if (player && player.hp > 0) {
-        const te = player.targetEntity; if (te && te.hp > 0) { const q = worldToScreen(te.x, te.y); K.t.push({ x: q.sx, y: q.sy, r: Math.max(34, ((te.radius || 20) * 3 + 6) * camera.zoom * 1.4) }); } // ロックした敵の照準の輪 (名札が避ける)
+        const te = player.targetEntity; if (te && te.hp > 0) { const q = coreMode && !te.inVision ? worldToScreen(te.displayX, te.displayY) : worldToScreen(te.x, te.y); K.t.push({ x: q.sx, y: q.sy, r: Math.max(34, ((te.radius || 20) * 3 + 6) * camera.zoom * 1.4) }); } // ロックした敵の照準の輪 (名札が避ける)
         const p = worldToScreen(player.x, player.y);
         K.c.push({ x: p.sx, y: p.sy, r: RING_R + 48 }); // リングと脇の名札 (HIGGS n% など)
         // 進む先: 速度の向き (止まっていれば艦首) に 360px の帯
@@ -13218,6 +13319,7 @@ function fireAtPoint(wx, wy) {
         if (--player.kineticAmmo <= 0 || cargo.ammoK <= 0) { player.kineticReloading = cargo.ammoK > 0; player.kineticReloadTimer = Math.round(KINETIC_RELOAD_TIME * (WEAPONS_UPG_RELOAD_MULT[gameState.upgrades.weapons] || 1.0) * playerFx().reload * PM.kinReload); }
         player.fireCooldown = WEAPON_COOLDOWNS.kinetic * genF;
         player._fireFlash = 90; player._fireFlashType = 'kinetic'; player._lastFireType = 'kinetic'; player._lastFireF = _frameCount;
+        if (coreMode) coreRecordShot(player);
         playSound('shoot_kinetic'); cancelSilentRunning('発砲');
         logMessage(_far ? 'WEP: 実弾 — 射程外のためその方向へ射程いっぱいまで射撃' : 'WEP: 実弾座標射撃', 'warning-msg');
         return true;
@@ -13237,6 +13339,7 @@ function fireAtPoint(wx, wy) {
         player.missileReloading = true;
         player.missileReloadTimer = Math.round(MISSILE_RELOAD_TIME * (WEAPONS_UPG_RELOAD_MULT[gameState.upgrades.weapons] || 1.0) * PM.mslReload * playerFx().reload);
         player._fireFlash = 90; player._fireFlashType = 'missile'; player._lastFireType = 'missile'; player._lastFireF = _frameCount;
+        if (coreMode) coreRecordShot(player);
         logMessage(_far ? 'WEP: ミサイル — 射程外のためその方向へ射程いっぱいまで発射' : 'WEP: ミサイル座標射撃 — 自位置シグネチャ露出', 'warning-msg');
         return true;
     }
@@ -13741,12 +13844,14 @@ const _tagQ = [];
 function queueTag(x, y, main, sub, col, anchor, alpha, dy, prog, gate, noLeader) { if (_tagQ.length > 120) return; _tagQ.push({ x, y, main, sub, col, anchor: anchor || 'top', a: alpha == null ? 1 : alpha, dy: dy || 0, prog: prog, gate: gate, noLeader: !!noLeader }); }
 function flushTags(ctx) {
     if (!_tagQ.length) { _tagRects = []; drawLockBubble(ctx); return; }
+    const bounds = coreMode ? uiInsets() : null;
     const placed = [], _KO = hudKeepOut(), _KOT = { c: _KO.t, s: _KO.s, r: _KO.r };
     ctx.save();
     ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
     for (const t of _tagQ) {
         if (!(t.a > 0.02)) continue;
         const p = worldToScreen(t.x, t.y);
+        if (bounds && (p.sx < 0 || p.sx > cssW || p.sy < 0 || p.sy > cssH)) continue;
         ctx.font = 'bold 10px Orbitron, sans-serif';
         const wm = ctx.measureText(t.main).width;
         let ws = 0; if (t.sub) { ctx.font = '10px "Share Tech Mono", Orbitron, monospace'; ws = ctx.measureText(t.sub).width; }
@@ -13758,6 +13863,7 @@ function flushTags(ctx) {
         let x = x0, y = y0, ok = false;
         for (const [cx0, cy0] of C) {
             let cx = cx0, cy = cy0;
+            if (bounds) cx = Math.max(bounds.left, Math.min(cssW - bounds.right - w, cx));
             for (let k = 0; k < 6; k++) { // 重なったら上へずらす
                 const hit = placed.find(q => cx < q.x + q.w && cx + w > q.x && cy < q.y + q.h && cy + h > q.y);
                 if (!hit) break; cy = hit.y - h - 3;
@@ -14516,6 +14622,13 @@ function drawMinimap() {
         minimapCtx.stroke();
     }
 
+    if (coreMode) {
+        const p = coreFlashMark(player);
+        if (p) {
+            minimapCtx.strokeStyle = '#ffbf64'; minimapCtx.lineWidth = 1.5;
+            minimapCtx.beginPath(); minimapCtx.arc(p.x * mmScale + offX, p.y * mmScale + offY, 4, 0, Math.PI * 2); minimapCtx.stroke();
+        }
+    }
     // Enemies / センサー痕跡 (完全ロック=実位置 / センサー検知=推定位置を精度色で)
     enemies.forEach(e => {
         if (e.hp <= 0) return;
@@ -20497,10 +20610,14 @@ function enemyShoot(e, wType, ax, ay, why) {
     if (wType === 'kinetic' && e.ammoK !== undefined) { e.ammoK--; if (e._kMag === undefined) e._kMag = epm(e).kinMag; if (--e._kMag <= 0 || e.ammoK <= 0) e._kReload = KINETIC_RELOAD_TIME * epm(e).kinReload * shipFx(e).reload; }
     else if (wType === 'missile' && e.ammoM !== undefined) { e.ammoM--; e._mReload = MISSILE_RELOAD_TIME * epm(e).mslReload * shipFx(e).reload; }
     else if (wType === 'beam') { e._bReload = BEAM_RELOAD_TIME * epm(e).beamReload * shipFx(e).reload; e._eCharge = 0; e._beamHold = _frameCount + BEAM_HOLD_F; }
-    e.fireFlashTimer = 120; e._fireFlash = 90; e._fireFlashType = wType; e._lastFireType = wType; e._lastFireF = _frameCount; e.visible = true;
+    if (coreMode) coreRecordShot(e);
+    else { e.fireFlashTimer = 120; e.visible = true; }
+    e._fireFlash = 90; e._fireFlashType = wType; e._lastFireType = wType; e._lastFireF = _frameCount;
     matchRecEvent('fireE', e.x, e.y, '敵: ' + _WPN_JP[wType] + 'を撃つ (' + why + '・推定点まで' + Math.round(d / 100) * 100 + 'u)');
-    effects.push({ x: e.x, y: e.y, r: 0, maxR: 200, a: 0.9, c: '#ff4d4d', type: 'circle' });
-    logMessage('WARNING: 敵艦発砲 — ' + ({ kinetic: '銃口炎[光学]', missile: '推進炎[熱源+EM]', beam: 'EMパルス[EM+光学]' })[wType] + 'シグネチャ捕捉。', 'warning-msg');
+    if (!coreMode) {
+        effects.push({ x: e.x, y: e.y, r: 0, maxR: 200, a: 0.9, c: '#ff4d4d', type: 'circle' });
+        logMessage('WARNING: 敵艦発砲 — ' + ({ kinetic: '銃口炎[光学]', missile: '推進炎[熱源+EM]', beam: 'EMパルス[EM+光学]' })[wType] + 'シグネチャ捕捉。', 'warning-msg');
+    }
 }
 // 狙う点 (推定+見越し) へ艦首を向けて撃つ。撃てたら true。ビームはここで溜める
 function huntTryFire(e, H, est, minHc) {
@@ -25855,7 +25972,7 @@ function _stepWorldCore() {
                 e.visible = true;
                 // 表示位置を実位置へ寄せる (=目標の動きを追う推測航法)。確度が低いほど追随しない。
                 // 追跡(解析)由来のコンタクトは解析サイクルで更新されるのでここでは動かさない。
-                if (e.displayX !== undefined && !e.trackR) {
+                if (!coreMode && e.displayX !== undefined && !e.trackR) {
                     const k = 0.005 * e.contactAccuracy * e.contactAccuracy;
                     e.displayX += (e.x - e.displayX) * k;
                     e.displayY += (e.y - e.displayY) * k;
@@ -26291,6 +26408,7 @@ function renderWorld() {
 
         // ── センサー痕跡(ソナーの影/コンタクト) — ヒッグスより手前に表示 ──
         if (!_pov) for (const e of enemies) e.drawSensorTrace(ctx);
+        if (coreMode) drawCoreFlash(ctx, _pov || player);
 
         // ── シグネチャ・スレットリング (最前面・フォグの上) ──
         if (player && player.hp > 0 && !_pov) drawPassiveAntenna(ctx);
