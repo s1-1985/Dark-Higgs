@@ -1,6 +1,6 @@
 // 第258弾: measure_core_vis.cjs の出力をまとめる。node tools/analyze_core_vis.cjs a.json b.json ...
 const fs = require('fs');
-const med = a => { a = a.filter(x => x != null).sort((x, y) => x - y); return a.length ? a[a.length >> 1] : null; };
+const med = a => { a = a.filter(x => x != null).sort((x, y) => x - y); const i = a.length >> 1; return !a.length ? null : a.length % 2 ? a[i] : (a[i - 1] + a[i]) / 2; };
 for (const f of process.argv.slice(2)) {
     const R = JSON.parse(fs.readFileSync(f, 'utf8')); const n = R.length;
     const seenAny = R.filter(r => r.T.seeP != null || r.T.seeE != null);
@@ -22,4 +22,46 @@ for (const f of process.argv.slice(2)) {
     console.log(`  最初の発射 ${fire.length}/${n} 距離中央値 ${med(fire.map(r => r.T.fire.d))}u・撃たれる側が 直近10秒に聞いていた ${fireHear}/${fire.length}・見ても聞いてもいなかった ${fireUnaware}/${fire.length}`);
     console.log(`  最初の被弾 ${fd.length}/${n} 距離中央値 ${med(fd.map(r => r.T.firstDmg.d))}u  奇襲 ${amb} (自機COM ${R.reduce((s, r) => s + r.amb.p, 0)}・敵 ${R.reduce((s, r) => s + r.amb.e, 0)})`);
     console.log(`  撃沈 ${kills}  最接近の中央値 ${med(R.map(r => r.dmin))}u  明るさ 動く ${med(R.map(r => r.bMove))} / 止まる ${med(R.map(r => r.bStill))}`);
+    if (R.length && R.every(r => r.traces) && R.some(r => r.traces.ship || r.traces.missile)) {
+        const tot = Object.keys(R[0].traces).map(k => [k, R.reduce((n, r) => n + r.traces[k], 0)]);
+        console.log('  雲の航跡', Object.fromEntries(tot), '解析完了のある試合', R.filter(r => r.traces.shipDone || r.traces.missileDone).length);
+    }
+    if (R.length && R.every(r => r.timing)) {
+        let ahead = 0, before = 0, opens = 0, hits = 0, instant = 0, shots = 0, reply = 0, again = 0;
+        let unseen = 0, sameFrame = 0, firstImpact = 0, decision = 0, exposed = 0;
+        const distances = [];
+        for (const {timing: t, T} of R) {
+            if (t.seeD != null) distances.push(t.seeD);
+            const a = t.p ?? Infinity, b = t.e ?? Infinity;
+            const first = Math.min(t.fireP ?? Infinity, t.fireE ?? Infinity);
+            if (first < Infinity) {
+                shots++;
+                // 同フレームの処理順による差を含めない。目視以外の受信は問わない。
+                const own = t.first === 'p' ? a : b, other = t.first === 'p' ? b : a;
+                if (own <= first && first < other) {
+                    if (own === first) sameFrame++;
+                    else {
+                        unseen++;
+                        if (first - own >= 60) decision++;
+                        if (other - first <= 2) exposed++;
+                        if (T.firstDmg?.by === t.first) firstImpact++;
+                    }
+                }
+                if (t.fireP != null && t.fireE != null && Math.abs(t.fireP - t.fireE) <= 1800) reply++;
+                if (t.again != null) again++;
+            }
+            if (Math.min(a, b) === 1) instant++;
+            if (!(Math.abs(a - b) > 600)) continue; // 両者未視認も除外
+            ahead++;
+            if (Math.min(a, b) >= first) continue;
+            before++;
+            if ((a < b ? 'p' : 'e') !== t.first) continue;
+            opens++;
+            if (T.firstDmg?.by === t.first) hits++;
+        }
+        if (distances.length) console.log(`  毎フレーム初目視 ${distances.length}/${n} 距離中央値 ${med(distances)}u`);
+        console.log(`  相手に見られる前に初発射 (初目視の次フレーム以降) ${unseen}/${n} → 同じ側が先に命中 ${firstImpact}。別集計 初目視と同時に先制 ${sameFrame}`);
+        console.log(`  先制${unseen}件のうち初目視から発射まで1秒以上 ${decision}、発射後2フレーム以内に相手も初目視 ${exposed}`);
+        console.log(`  毎フレーム集計  初目視差10秒超 ${ahead} → 初発射より前(無発射含む) ${before} → 同じ側が先制 ${opens} → 先に命中 ${hits}。開始1fで目視 ${instant}。30秒以内の反撃 ${reply}/${shots}、発射後双方が見失い再目視 ${again}/${shots}`);
+    }
 }

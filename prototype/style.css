@@ -3407,7 +3407,8 @@ body.in-game #action-popover .act-icon-btn span { font-family: Orbitron, sans-se
 .core-score .cs-bar { grid-column: 1 / 4; position: relative; height: 4px; background: rgba(255,255,255,0.08); }
 .core-score .cs-fp, .core-score .cs-fe { position: absolute; top: 0; height: 2px; }
 .core-score .cs-fp { left: 0; background: #5cf7d0; } .core-score .cs-fe { left: 0; top: 2px; background: #ff7a6a; }
-.core-brief { position: absolute; left: var(--field-cx, 50%); top: 50%; transform: translate(-50%, -50%); z-index: 70; max-width: min(560px, 90vw); padding: 14px 18px;
+.core-score .cs-trace { grid-column: 1 / 4; text-align: center; color: #ffda94; font-size: 11px; line-height: 1.35; }
+.core-brief { width: min(520px, 85vw); max-height: 88vh; overflow-y: auto; box-sizing: border-box; position: absolute; left: var(--field-cx, 50%); top: 50%; transform: translate(-50%, -50%); z-index: 70; max-width: min(560px, 90vw); padding: 14px 18px;
   background: rgba(4,14,18,0.94); border: 1px solid rgba(0,255,170,0.45); color: #def; font-size: 13px; pointer-events: auto; }
 .core-brief .cb-title { font-family: Orbitron, sans-serif; color: #5cf7d0; font-size: 15px; margin-bottom: 8px; }
 .core-brief ul { margin: 0 0 10px 18px; padding: 0; line-height: 1.55; } .core-brief b { color: #fff; }

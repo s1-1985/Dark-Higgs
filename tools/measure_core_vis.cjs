@@ -1,16 +1,24 @@
 // 第258弾 (計測のみ): コア試作で「見る側の霧の上限」を外した目視を試す。ゲーム本体は変えず、読み込む時だけ書き換える。
-//   V0 = 今のまま (見える距離 = min(見る側の有視界の視線, 450+3200×相手の明るさ))
+//   無指定 = 入力ファイルの実装そのまま。旧版を比較する時は git show 45bd93a:prototype/game.js > /tmp/pre260.js
+//   V0 = 旧版 (見える距離 = min(見る側の有視界の視線, 450+3200×相手の明るさ))
 //   V1 = 見る側の上限を外す: 見える距離 = (450+K×相手の明るさ) ÷ (1 + C×視線上の雲の量[濃さ100%の1000u=1])。450uの内は必ず見える
 //   VAR=V0|V1 K=3200 C=1 MIN=15 W=4
 // 準備: python3 -m http.server 8099 (リポジトリの一番上で)
 // 使い方: VAR=V1 K=8000 node tools/measure_core_vis.cjs out.json prototype/game.js
 const fs = require('fs'), { chromium } = require('playwright');
 const out = process.argv[2]; let src = fs.readFileSync(process.argv[3], 'utf8');
-const F = (+process.env.MIN || 15) * 3600, W = +process.env.W || 4, VAR = process.env.VAR || 'V0';
+const F = (+process.env.MIN || 15) * 3600, W = +process.env.W || 4, VAR = process.env.VAR || 'native';
 const K = +process.env.K || 3200, C = process.env.C === undefined ? 1 : +process.env.C;
 const SEEDS = (process.env.SEEDS || '501,502').split(',').map(Number);
 function patch(s, a, b) { if (!s.includes(a)) throw new Error('patch miss: ' + a.slice(0, 60)); return s.replace(a, b); }
-if (VAR === 'V1') {
+const hasC = src.includes('function coreOpticalLimit(');
+if ((VAR === 'V0' && hasC) || (VAR === 'C' && !hasC) || !['native', 'V0', 'V1', 'C'].includes(VAR))
+    throw new Error('VAR と入力が不一致。V0 は第259弾のソース、C は第260弾のソースが必要');
+if (VAR === 'V1' && hasC) {
+    // 現行の同時観測・中点サンプル・航跡を維持して減衰式のみ比較する
+    src = patch(src, 'VIS_CLOSE + (CORE.visMax - VIS_CLOSE) * Math.min(1, b / CORE.visSaturation)', 'VIS_CLOSE + ' + K + ' * Math.min(1, b)');
+    src = patch(src, 'r * Math.exp(-depth)', 'r / (1 + ' + C + ' * depth)');
+} else if (VAR === 'V1') {
     src = patch(src, 'function coreScoreTick() {',
         `function coreSeeReach(t, ox, oy) {
     const b = Math.min(1, sigPeak(t, 'optic') + 0.5 * sigPeak(t, 'heat'));
@@ -27,10 +35,13 @@ function coreScoreTick() {`);
 }
 // 第259弾: RANGE=魚雷の射程 (コア試作の CORE.mslRange を読む時だけ書き換える)
 if (process.env.RANGE) src = patch(src, 'mslRange: 6000,', 'mslRange: ' + (+process.env.RANGE) + ',');
+// 同一フレームの斉射を一回と数える。座標射撃は matchRecEvent に入らない場合もある。
+const ctor = 'constructor(x, y, target, isPlayer, type, dmgScale = 1) {';
+src = patch(src, ctor, ctor + ' window.__coreShot?.(isPlayer);');
 const pairs = [['standard', 'standard'], ['aggressive', 'aggressive'], ['stealthy', 'stealthy'], ['hunter', 'hunter'], ['cautious', 'cautious'], ['aggressive', 'stealthy'], ['hunter', 'aggressive'], ['schemer', 'standard']];
 const cases = []; for (const [a, b] of pairs) for (const sd of SEEDS) cases.push([a + '-' + b + '-' + sd, sd + a.length * 13 + b.length, a, b]);
 (async () => {
-    const br = await chromium.launch(); const res = []; let i = 0;
+    const br = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE }); const res = []; let i = 0;
     async function one(c) {
         const p = await br.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
         await p.addInitScript(s => { let a = s >>> 0; window.__R = () => { a = s >>> 0 }; Math.random = () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }; window.requestAnimationFrame = () => 0 }, c[1]);
@@ -46,6 +57,46 @@ const cases = []; for (const [a, b] of pairs) for (const sd of SEEDS) cases.push
             const anyObs = sa => !!(sa && sa.obs && sa.obs.length);
             const pSa = E => _signalAnalysis[enemySid(E)], eSa = E => E._sa;
             const T = { hearP: null, hearE: null, seeP: null, seeE: null, seePd: null, seeEd: null, fire: null, firstDmg: null };
+            const traces = { ship: 0, missile: 0, readings: 0, shipDone: 0, missileDone: 0, pDone: 0, eDone: 0 };
+            if (typeof analyzeCoreWake === 'function') {
+                const analyze = window.analyzeCoreWake, mark = window.recordCoreWake;
+                window.analyzeCoreWake = function (ship, side, bands) {
+                    const clue = ship._cloudClue, job = coreTraceJobs.get(ship);
+                    analyze(ship, side, bands);
+                    if (coreTraceJobs.has(ship) && job !== coreTraceJobs.get(ship)) traces.readings++;
+                    if (ship._cloudClue !== clue) {
+                        traces[side ? 'eDone' : 'pDone']++;
+                        traces[ship._cloudClue.missile ? 'missileDone' : 'shipDone']++;
+                    }
+                };
+                window.recordCoreWake = function (...args) {
+                    const count = wakeRibbons.length;
+                    mark(...args);
+                    if (wakeRibbons.length > count) traces[args[3] === 'missile' ? 'missile' : 'ship']++;
+                };
+            }
+            const timing = { p: null, e: null, fireP: null, fireE: null, first: null, lost: null, again: null };
+            window.__coreShot = byP => {
+                timing[byP ? 'fireP' : 'fireE'] ??= _frameCount;
+                timing.first ??= byP ? 'p' : 'e';
+            };
+            const step = window.stepWorld;
+            let contact = false;
+            window.stepWorld = function () {
+                step();
+                const e = E0();
+                if (!e || e.hp <= 0 || player.hp <= 0) return;
+                const pSee = e.inVision, eSee = e._sawPlayerF === _frameCount;
+                if ((pSee || eSee) && timing.seeD == null)
+                    timing.seeD = Math.round(Math.hypot(e.x - player.x, e.y - player.y));
+                if (pSee) timing.p ??= _frameCount;
+                if (eSee) timing.e ??= _frameCount;
+                if (pSee || eSee) {
+                    if (timing.lost != null) timing.again ??= _frameCount;
+                    contact = true;
+                } else if (contact && timing.first) timing.lost ??= _frameCount;
+                else contact = false;
+            };
             const amb = { p: 0, e: 0 }; let sunk = null;
             // 撃った瞬間・当たった瞬間の状態を、出来事を記録する所で取る (次の計測までに発射の閃光などで変わる前)
             const _mre = matchRecEvent;
@@ -87,10 +138,11 @@ const cases = []; for (const [a, b] of pairs) for (const sd of SEEDS) cases.push
             const rr = matchRecordData();
             amb.p = (huntStats ? huntStats.ambushes || 0 : 0) - amb0;
             const med = a => a.length ? a.slice().sort((x, y) => x - y)[a.length >> 1] : null;
-            return { name, frames: _frameCount, winner: rr.result.winner, score: coreScore, T, amb, sunk, dmed: med(dist), dmin: dist.length ? Math.min(...dist) : null, bMove: med(bright.mv), bStill: med(bright.st), pHp: Math.round(Math.max(0, player.hp)), eHp: E0() ? Math.round(E0().hp) : 0 };
+            return { name, timing, traces, frames: _frameCount, winner: rr.result.winner, score: coreScore, T, amb, sunk, dmed: med(dist), dmin: dist.length ? Math.min(...dist) : null, bMove: med(bright.mv), bStill: med(bright.st), pHp: Math.round(Math.max(0, player.hp)), eHp: E0() ? Math.round(E0().hp) : 0 };
         }, [...c, F]);
         r.errors = errs.slice(0, 3); await p.close(); return r;
     }
     async function wk() { while (i < cases.length) { const c = cases[i++]; try { const r = await one(c); res.push(r); console.log(r.name, r.frames, r.winner, 'see', r.T.seeP, r.T.seePd, r.T.seeE, r.T.seeEd, 'fire', JSON.stringify(r.T.fire), 'amb', r.amb.p, r.amb.e, r.errors.length ? 'ERR ' + r.errors[0] : '') } catch (e) { console.log('ERR', c[0], e.message) } fs.writeFileSync(out, JSON.stringify(res, null, 1)) } }
     await Promise.all(Array.from({ length: W }, wk)); await br.close();
+    if (res.length !== cases.length || res.some(r => r.errors.length)) process.exitCode = 1;
 })();
