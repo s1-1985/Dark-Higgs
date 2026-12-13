@@ -2101,43 +2101,6 @@ body.in-game #hud-top, body.in-game #hud-left, body.in-game #hud-right { display
     width: 100%; height: auto; aspect-ratio: 1 / 1; flex-shrink: 0;
     border-width: 1px; box-shadow: none;
 }
-#hud-left #band-tuner { flex: 1; min-height: 0; display: flex; gap: 4px; }
-#hud-left .band-btn {
-    flex: 1; min-width: 0; height: auto;
-    display: flex; flex-direction: column; align-items: stretch; gap: 4px;
-    padding: 4px 3px 5px;
-    background: rgba(0,6,10,0.8); border: 1px solid rgba(255,255,255,0.10); border-radius: 5px;
-    cursor: pointer; --bc: #8aa; position: relative;
-}
-/* 第40弾: #hud-left .band-btn の --bc (灰色) に負けて、受信バーが全部灰色になっていた → 同じ強さのセレクタで帯域の色を指定 */
-.band-btn[data-band="heat"],  #hud-left .band-btn[data-band="heat"]  { --bc: #ff8a3c; }
-.band-btn[data-band="optic"], #hud-left .band-btn[data-band="optic"] { --bc: #ffee55; }
-.band-btn[data-band="em"],    #hud-left .band-btn[data-band="em"]    { --bc: #c86bff; }
-.band-btn[data-band="higgs"], #hud-left .band-btn[data-band="higgs"] { --bc: #4fe6ff; }
-#hud-left .bt-label { font-family: 'Orbitron', monospace; font-size: 7px; letter-spacing: 0; color: var(--bc); opacity: 0.6; text-align: center; white-space: nowrap; }
-.bt-meter { flex: 1; min-height: 0; display: flex; gap: 3px; justify-content: center; }
-/* 受信 (太): 下から伸びる。刻み=同調すれば方位が取れるライン */
-#hud-left .bt-bar { position: relative; flex: 1; max-width: 16px; height: auto; background: rgba(255,255,255,0.07); border-radius: 3px; overflow: hidden; }
-#hud-left .bt-fill { position: absolute; left: 0; right: 0; bottom: 0; top: auto; width: auto; height: 0; background: linear-gradient(to top, var(--bc), rgba(255,255,255,0.85)); background-size: 100% 200%; background-position: 0 100%; opacity: 0.5; transition: height 0.25s; border-radius: 2px; }
-/* 第40弾: 方位が取れる刻み (50%) をはっきり — 細い線＋左右の小さな三角 */
-#hud-left .bt-notch { position: absolute; left: -1px; right: -1px; top: 50%; bottom: auto; width: auto; height: 1px; background: rgba(255,255,255,0.7); z-index: 2; }
-#hud-left .bt-notch::before, #hud-left .bt-notch::after { content: ''; position: absolute; top: -3px; border: 3px solid transparent; }
-#hud-left .bt-notch::before { left: 0; border-left-color: rgba(255,255,255,0.7); }
-#hud-left .bt-notch::after { right: 0; border-right-color: rgba(255,255,255,0.7); }
-/* 自艦の放射 (細): その帯域で自分がどれだけ「聞こえて」いるか */
-.bt-tx { position: relative; width: 4px; background: rgba(255,255,255,0.05); border-radius: 2px; overflow: hidden; }
-.bt-tx-fill { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: #e8f4f0; opacity: 0.55; transition: height 0.3s; }
-.band-btn.tx-hi .bt-tx-fill { background: #ff6a5a; opacity: 0.85; }
-.band-btn.hot .bt-fill { opacity: 0.95; box-shadow: 0 0 6px var(--bc); }
-.band-btn.hot:not(.tuned) { animation: bandHot 1.1s infinite alternate; }
-@keyframes bandHot { from { border-color: rgba(255,255,255,0.10); } to { border-color: var(--bc); } }
-.band-btn.tuned { border-color: var(--bc) !important; background: rgba(255,255,255,0.07) !important; }
-.band-btn.tuned .bt-label { opacity: 1; font-weight: 700; }
-.band-btn:active { transform: scale(0.96); }
-#band-legend { display: flex; justify-content: center; gap: 10px; font-size: 9px; color: #6f9a8e; flex-shrink: 0; }
-#band-legend span::before { content: ''; display: inline-block; vertical-align: -1px; margin-right: 3px; border-radius: 1px; background: #6f9a8e; }
-#band-legend .bl-rx::before { width: 7px; height: 9px; }
-#band-legend .bl-tx::before { width: 3px; height: 9px; background: #cfe3dd; }
 
 /* ── 右列: 行動 ── */
 #hud-right {
@@ -2294,7 +2257,6 @@ body.in-game #log-panel #log-header { padding: 3px 8px; font-size: 8px; }
     .brief-steps li { padding: 5px 8px; font-size: 11px; line-height: 1.45; }
     .brief-tip { margin-bottom: 8px; font-size: 11px; }
     .brief-box > .btn { padding: 9px; }
-    #sig-analysis-panel { top: 8px !important; max-height: calc(100vh - 16px) !important; }
     .dock-window { max-height: calc(100vh - 16px); width: min(800px, 96vw); }
     .dock-header { padding: 10px 16px; }
     .dock-body { padding: 12px 16px; gap: 12px; }
@@ -2356,14 +2318,6 @@ body.in-game #map-mode-banner { left: var(--field-cx) !important; top: calc(var(
     background: rgba(0,0,0,0.45); border: 1px solid #23423a; border-radius: 4px;
 }
 .gd-focus-btn.active { color: #031; background: #00ffaa; border-color: #00ffaa; font-weight: 700; }
-/* 自艦ノイズ: 受信バーの底から上がる斜線帯 = 自分の機関音に埋もれている量 */
-.bt-noise {
-    position: absolute; left: 0; right: 0; bottom: 0; height: 0; z-index: 1; transition: height 0.3s;
-    background: repeating-linear-gradient(135deg, rgba(255,255,255,0.22) 0 2px, transparent 2px 5px);
-}
-#hud-left .bt-fill { z-index: 0; }
-#hud-left .bt-notch { z-index: 2; }
-#band-legend .bl-nz::before { width: 7px; height: 9px; background: repeating-linear-gradient(135deg, rgba(255,255,255,0.5) 0 2px, transparent 2px 4px); }
 
 /* ═══ 第19弾: COM対戦デモ ═══ */
 .com-entry { display: flex; justify-content: center; margin: 14px 0 4px; }
@@ -2435,16 +2389,6 @@ body.in-game.com-demo.think-on #think-panel.wide { max-height: 62%; }
 #gen-drawer #engine-isel-section { display: flex !important; }
 #gen-drawer .isel-btn.switching { animation: engSwitch 0.6s infinite alternate; border-color: #ffcc55 !important; color: #ffcc55 !important; }
 @keyframes engSwitch { from { opacity: 0.55; } to { opacity: 1; } }
-/* 第21弾: センサー帯域 ON/OFF — OFFは暗く、2本目以降 (漏れる) は右上に点 */
-.band-btn.off { opacity: 0.55; }
-.band-btn.off .bt-fill { opacity: 0.6 !important; } /* 第31弾: OFFの帯域も受信レベルは見える (方位は取れない) */
-.band-btn.leak { position: relative; }
-/* 第43弾: 高感度 (帯域バーをもう一度タップ) — ラベルに ▲・枠が太く光る (受信距離×1.35 / 漏れ+1本分 / 方位誤差増) */
-.band-btn.hi { box-shadow: 0 0 8px var(--bc), inset 0 0 6px var(--bc); border-width: 2px !important; }
-.band-btn.hi .bt-label::after { content: '▲'; font-size: 7px; margin-left: 2px; color: var(--bc); }
-.band-btn.lo .bt-label::after { content: '▽'; font-size: 7px; margin-left: 2px; color: var(--bc); opacity: 0.8; }
-.band-btn[data-lv]:not([data-lv=""])::before { content: attr(data-lv); position: absolute; left: 3px; top: 2px; font-size: 8px; font-weight: 700; color: var(--bc); }
-.band-btn.leak::after { content: ''; position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; border-radius: 50%; background: #ff8a6a; box-shadow: none; }
 
 #lpm-lures .lpm-drow button { flex: 1; border-color: #c48bff; color: #e0c8ff; background: #140a1e; }
 
@@ -2659,16 +2603,6 @@ body.in-game #zoom-ctl #btn-pause.on { background: rgba(80,60,0,0.85); color: #f
 #parts-title small { margin-left: 8px; font-size: 11px; color: #9fc9bb; }
 @media (max-height: 520px) { .pc-art { height: 86px; } .pc-img { width: 76px; height: 76px; } .part-card { flex-basis: 170px; max-width: 200px; } .pc-up, .pc-down { font-size: 10.5px; padding: 3px 6px; } }
 
-/* ═══ 第59弾: AIの解析力トグル (帯域バーの右隣) ═══ */
-#hud-left .ai-btn { flex: 0 0 22px; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 2px 5px; background: rgba(0,10,8,0.85); border: 1px solid rgba(160,255,200,0.3); border-radius: 5px; cursor: pointer; font-family: 'Orbitron', monospace; color: #b6ffcf; }
-#hud-left .ai-btn .ai-lab { font-size: 7px; font-weight: 700; letter-spacing: 0; opacity: 0.85; }
-#hud-left .ai-btn .ai-seg { flex: 1; min-height: 0; display: flex; flex-direction: column-reverse; gap: 2px; width: 100%; padding: 0 3px; }
-#hud-left .ai-btn .ai-seg i { flex: 1; border: 1px solid rgba(160,255,200,0.35); border-radius: 2px; background: transparent; }
-#hud-left .ai-btn .ai-seg i.on { background: linear-gradient(#b6ffcf, #5fe0a0); border-color: #b6ffcf; }
-#hud-left .ai-btn.hot { border-color: #ffb36b; } #hud-left .ai-btn.hot .ai-seg i.on { background: linear-gradient(#ffd9a8, #ff9a5a); border-color: #ffb36b; }
-#hud-left .ai-btn.low { border-color: #7a8a9a; } #hud-left .ai-btn.low .ai-seg i.on { background: #7a8a9a; border-color: #7a8a9a; }
-#hud-left .ai-btn .ai-val { font-size: 6px; letter-spacing: 0; white-space: nowrap; opacity: 0.9; }
-#hud-left .ai-btn:active { transform: scale(0.96); }
 
 /* ═══ 第60弾: 積み込み画面の武器の種類 ═══ */
 .lo-var { flex-wrap: wrap; align-items: flex-start; }
@@ -2857,19 +2791,6 @@ body.play-replay #hud-right, body.play-replay #combat-bar { pointer-events: none
 .hud-act em, .hud-act .abar-cargo { position: static; display: block; font-size: 8px; line-height: 1; margin-top: 1px; white-space: nowrap; }
 .hud-act em:empty, .hud-act .abar-cargo:empty { display: none; }
 #hud-left { padding: 4px; gap: 4px; }
-#hud-left #band-tuner { gap: 3px; }
-#hud-left .band-btn { padding: 3px 1px 4px; gap: 3px; }
-#hud-left .bt-label { font-size: 6px; }
-#hud-left .bt-bar { max-width: 11px; }
-#hud-left .bt-fill { opacity: 0.85; }
-/* 自艦の放射: 枠つきの斜線 (塗りつぶしの受信バーと見分ける) */
-.bt-tx { width: 5px; background: transparent; border: 1px solid rgba(255,255,255,0.28); border-radius: 1px; }
-.bt-tx-fill { background: repeating-linear-gradient(135deg, #f2fff9 0 2px, transparent 2px 4px) !important; opacity: 0.9; }
-.band-btn.tx-hi .bt-tx-fill { background: repeating-linear-gradient(135deg, #ff6a5a 0 2px, transparent 2px 4px) !important; }
-.band-btn.tx-hi .bt-tx { border-color: #ff6a5a; }
-#band-legend { gap: 6px; font-size: 8px; }
-#band-legend .bl-tx::before { width: 4px; height: 8px; background: repeating-linear-gradient(135deg, #cfe3dd 0 2px, transparent 2px 4px); border: 1px solid #cfe3dd; }
-#hud-left .ai-btn { flex: 0 0 18px; }
 /* 状態異常は出た時だけ */
 #status-strip .ss-stat:empty { display: none; }
 #status-strip .ss-stat { flex: 0 1 auto; border-color: rgba(255,90,90,0.45); }
@@ -2905,10 +2826,6 @@ body.play-replay #zoom-ctl #zoom-stack { flex-wrap: wrap-reverse; max-height: ca
 /* ソナーの種類: 選んだ時に中の文字が消えていた (箱と文字が同じ色 currentColor になっていた) */
 .sonar-band-btn[data-band="heat"] { --sbc: #ffa03c; } .sonar-band-btn[data-band="optic"] { --sbc: #3cffb4; } .sonar-band-btn[data-band="em"] { --sbc: #e664ff; } .sonar-band-btn[data-band="higgs"] { --sbc: #3cf0ff; }
 .sonar-band-btn.on .sb-mark { background: var(--sbc) !important; color: #02130e !important; border-color: var(--sbc) !important; }
-/* 自艦の放射のバーは帯域のON/OFFに関係なく濃く (OFFで薄くするのは受信の方だけ) */
-.band-btn.off { opacity: 1 !important; }
-.band-btn.off .bt-label, .band-btn.off .bt-bar { opacity: 0.5; }
-.band-btn .bt-tx-fill { opacity: 1 !important; }
 /* 機関: エンジン (橙・上) と 配分の重点 (青・下) を色で分ける */
 .eng-btn { color: #ffb36b !important; border-color: rgba(255,160,70,0.45) !important; background: rgba(40,18,4,0.6) !important; }
 .eng-btn.active { color: #1a0a00 !important; background: linear-gradient(#ffc380, #ff9a3c) !important; border-color: #ffd09a !important; box-shadow: 0 0 8px rgba(255,150,60,0.6); }
@@ -2987,32 +2904,10 @@ body.in-game #zoom-ctl #btn-siglist .ico { width: 22px; height: 22px; display: b
 body.in-game #zoom-ctl #btn-siglist small { position: absolute; bottom: 2px; left: 0; right: 0; font-size: 9px; line-height: 1; color: #9fffe0; font-family: Orbitron, sans-serif; }
 body.in-game #zoom-ctl #btn-siglist.on { background: rgba(0,70,54,0.9); border-color: #00ffaa; }
 body.in-game #zoom-ctl #btn-siglist.has small { color: #ffe08a; }
-#sig-list { position: absolute; z-index: 31; right: calc(var(--hud-right) + 8px); bottom: 64px; width: min(380px, 58vw); max-height: calc(100% - var(--hud-top) - 84px); display: flex; flex-direction: column; background: rgba(2,12,16,0.94); border: 1px solid rgba(95,224,196,0.55); clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); font-family: Orbitron, sans-serif; pointer-events: auto; }
-#sig-list.hidden { display: none; }
-#sig-list .sl-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px 4px 14px; border-bottom: 1px solid rgba(95,224,196,0.25); color: #d6fff3; font-size: 11px; }
-#sig-list .sl-head span { flex: 1; font-size: 9px; color: #7fb8ac; }
-#sig-list .sl-head button { background: none; border: none; color: #9fffe0; font-size: 14px; cursor: pointer; padding: 2px 6px; }
-#sl-rows { overflow-y: auto; padding: 4px 6px 4px 8px; }
-#sl-rows .sl-row { position: relative; display: flex; align-items: stretch; gap: 8px; min-height: 46px; margin: 3px 0; padding: 4px 8px 4px 0; background: linear-gradient(90deg, rgba(44,255,138,0.32) var(--p, 0%), rgba(8,26,32,0.92) var(--p, 0%)); border: 1px solid rgba(95,224,196,0.2); cursor: pointer; overflow: hidden; }
-#sl-rows .sl-row.gate::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(135deg, rgba(255,138,90,0.14) 0 4px, transparent 4px 10px); pointer-events: none; }
-#sl-rows .sl-row.lk { border-color: #ff7a6a; box-shadow: inset 0 0 12px rgba(255,90,90,0.25); }
-#sl-rows .sl-row:active { filter: brightness(1.4); }
-#sl-rows .sl-sw { width: 5px; flex: none; }
-#sl-rows .sl-main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; position: relative; z-index: 1; }
-#sl-rows .sl-l1 { display: flex; align-items: baseline; gap: 6px; font-size: 11px; color: #e6fbf5; white-space: nowrap; }
-#sl-rows .sl-l1 b { font-size: 11px; }
-#sl-rows .sl-l1 i { font-style: normal; font-size: 9px; }
-#sl-rows .sl-l1 em { font-style: normal; font-size: 9px; color: #ffe08a; margin-left: auto; }
-#sl-rows .sl-ai { font-size: 10px; color: #cfeee6; line-height: 1.25; white-space: normal; font-family: inherit; }
-#sl-rows .sl-ai.dim { color: #8fb5ac; }
-#sl-rows .sl-pc { flex: none; align-self: center; position: relative; z-index: 1; font-size: 13px; font-weight: bold; color: #b8ffd8; min-width: 38px; text-align: right; }
-#sl-rows .sl-pc small { font-size: 8px; display: block; color: #7fb8ac; font-weight: normal; }
-#sl-rows .sl-empty { padding: 14px 10px; font-size: 10px; color: #7fb8ac; text-align: center; }
-#sig-list .sl-foot { padding: 3px 12px 6px; font-size: 8px; color: #6f9d92; line-height: 1.4; }
 
 /* ═══ 第167弾 (オーナー「もっとSFのUIを参考にかっこよく」): パネルの質感 — 細い1px縁・四隅の括弧・薄い走査線・等幅の数値 ═══ */
 :root { --mono: 'Share Tech Mono', 'Orbitron', monospace; }
-#sig-list, #sig-chooser, #xo-history, #cp-pop, #long-press-menu {
+#sig-chooser, #xo-history, #cp-pop, #long-press-menu {
     background-image:
         repeating-linear-gradient(0deg, rgba(120,255,225,0.035) 0 1px, transparent 1px 3px),
         linear-gradient(180deg, rgba(8,26,32,0.55), rgba(2,10,14,0.0) 40%);
@@ -3022,7 +2917,7 @@ body.in-game #zoom-ctl #btn-siglist.has small { color: #ffe08a; }
     backdrop-filter: blur(2px);
 }
 /* 四隅の括弧 */
-#sig-list::before, #sig-chooser::before {
+#sig-chooser::before {
     content: ''; position: absolute; inset: 3px; pointer-events: none; z-index: 2;
     --c: rgba(120,255,225,0.85);
     background:
@@ -3032,13 +2927,7 @@ body.in-game #zoom-ctl #btn-siglist.has small { color: #ffe08a; }
         linear-gradient(var(--c), var(--c)) right bottom / 10px 1px no-repeat, linear-gradient(var(--c), var(--c)) right bottom / 1px 10px no-repeat;
 }
 #sig-chooser { position: fixed; }
-#sig-list .sl-head { letter-spacing: 2px; text-transform: uppercase; font-size: 10px; }
-#sig-list .sl-head b::before { content: '◈ '; color: #5fe0c4; }
-#sig-list .sl-head span, #sl-rows .sl-l1 em, #sl-rows .sl-pc, #sig-chooser button em, #sig-chooser .sc-head { font-family: var(--mono); letter-spacing: 0.5px; }
-#sl-rows .sl-pc { font-size: 15px; letter-spacing: 0; }
-#sl-rows .sl-ai { font-family: var(--mono); font-size: 11px; letter-spacing: 0.3px; }
-#sl-rows .sl-row { background: linear-gradient(90deg, rgba(44,255,138,0.30) var(--p, 0%), rgba(8,26,32,0.78) var(--p, 0%)); border: none; border-left: 1px solid rgba(95,224,196,0.15); border-bottom: 1px solid rgba(95,224,196,0.14); clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 0 100%); }
-#sl-rows .sl-row.lk { border-left-color: #ff7a6a; box-shadow: inset 0 0 0 1px rgba(255,122,106,0.55), inset 0 0 14px rgba(255,90,90,0.2); }
+#sig-chooser button em, #sig-chooser .sc-head { font-family: var(--mono); letter-spacing: 0.5px; }
 /* 上帯・下の帯・左右列の数値は等幅に */
 #status-strip, #status-strip * , #fps-ind, #hud-expo { font-variant-numeric: tabular-nums; }
 #ss-cp-val, #ss-spd-val, #ss-time-val, #ss-hp-text { font-family: var(--mono) !important; letter-spacing: 0.5px; }
@@ -3080,26 +2969,6 @@ body.in-game #action-popover .act-icon-btn span { font-family: Orbitron, sans-se
 /* ミニマップ: 縁を細く・四隅に印・走査線 */
 #hud-left #minimap-container { border: none; border-radius: 50%; box-shadow: 0 0 0 1px rgba(95,224,196,0.45), inset 0 0 14px rgba(0,255,200,0.12); }
 #hud-left #minimap-container::after { content: ''; position: absolute; inset: 0; border-radius: 50%; pointer-events: none; background: repeating-linear-gradient(0deg, rgba(120,255,225,0.06) 0 1px, transparent 1px 3px), radial-gradient(circle, transparent 62%, rgba(0,255,200,0.1) 100%); }
-/* 帯域ボタン */
-#hud-left .band-btn {
-    border: none; border-radius: 0; background: linear-gradient(180deg, rgba(10,30,36,0.85), rgba(2,8,12,0.92));
-    clip-path: polygon(7px 0, 100% 0, 100% 100%, 0 100%, 0 7px);
-    box-shadow: inset 0 0 0 1px rgba(95,224,196,0.2);
-}
-#hud-left .band-btn.tuned { box-shadow: inset 0 0 0 1px var(--bc), inset 0 -22px 20px -18px var(--bc), inset 3px 0 0 var(--bc) !important; background: linear-gradient(180deg, rgba(14,40,46,0.9), rgba(2,10,14,0.95)) !important; }
-#hud-left .band-btn.hi { box-shadow: inset 0 0 0 1px var(--bc), inset 0 0 12px var(--bc) !important; }
-#hud-left .bt-label { font-family: Orbitron, sans-serif; letter-spacing: 1px; font-size: 7px; }
-/* 受信バーを目盛りで分割 (計器のように) + 方位が取れる刻み (notch) は光る */
-#hud-left .bt-bar { background: rgba(255,255,255,0.05); border-radius: 0; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08); }
-#hud-left .bt-bar::after { content: ''; position: absolute; inset: 0; z-index: 3; pointer-events: none; background: repeating-linear-gradient(0deg, rgba(1,8,9,0.9) 0 1px, transparent 1px 5px); }
-#hud-left .bt-fill { border-radius: 0; }
-#hud-left .bt-notch { height: 1px; background: #fff; box-shadow: 0 0 4px #fff; }
-.bt-tx { border-radius: 0; }
-/* AI ボタン */
-#hud-left .ai-btn { border: none; border-radius: 0; clip-path: polygon(7px 0, 100% 0, 100% 100%, 0 100%, 0 7px); background: linear-gradient(180deg, rgba(10,30,26,0.85), rgba(2,8,10,0.92)); box-shadow: inset 0 0 0 1px rgba(160,255,200,0.3); }
-#hud-left .ai-btn .ai-seg i { border-radius: 0; }
-#hud-left .ai-btn.hot { box-shadow: inset 0 0 0 1px #ffb36b, inset 0 0 10px rgba(255,150,80,0.25); } #hud-left .ai-btn.low { box-shadow: inset 0 0 0 1px #7a8a9a; }
-#band-legend { font-family: var(--mono, Orbitron, monospace); letter-spacing: 0.5px; text-transform: uppercase; opacity: 0.8; }
 
 /* 上帯 */
 #hud-top { background: linear-gradient(180deg, rgba(0,26,22,0.97), rgba(0,10,10,0.94)), repeating-linear-gradient(0deg, rgba(120,255,225,0.04) 0 1px, transparent 1px 3px); border-bottom: 1px solid rgba(95,224,196,0.35); box-shadow: 0 1px 0 rgba(0,255,200,0.1), 0 4px 14px rgba(0,255,200,0.05); }
@@ -3419,3 +3288,143 @@ body.in-game #action-popover .act-icon-btn span { font-family: Orbitron, sans-se
 .core-result .cr-h { font-family: Orbitron, sans-serif; font-size: 30px; letter-spacing: 4px; }
 .core-result .cr-s { color: #def; font-size: 14px; margin-top: 4px; } .core-result .cr-n { font-family: var(--mono, monospace); font-size: 18px; margin-top: 6px; color: #fff; }
 @keyframes coreRes { from { transform: translate(-50%, -50%) scale(1.3); opacity: 0; } to { transform: translate(-50%, -50%) scale(1); opacity: 1; } }
+
+/* 第263弾　左舷の帯域計。地図に使う幅は従来どおり。 */
+[data-band="heat"] { --bc: #ff995c; }
+[data-band="optic"] { --bc: #64f6b3; }
+[data-band="em"] { --bc: #d59aff; }
+[data-band="higgs"] { --bc: #61d9ff; }
+#hud-left { gap: 3px; background: linear-gradient(115deg,#091820,#041015 65%); }
+#hud-left button, #sig-audit button { font-family: system-ui,sans-serif; cursor: pointer; touch-action: manipulation; }
+#band-legend, #band-tuner button { border: none; background: none; color: #c1dadd; }
+#band-legend {
+    flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 3px;
+    font-size: 10px; line-height: 1; height: clamp(23px,6.6vh,34px);
+}
+#band-legend b { font-size: 17px; color: #84ecdc; }
+#band-legend span::before { content:''; display:inline-block; width:9px; height:6px; background:#57ddc6; margin-right:3px; }
+#band-legend span+span::before, .bt-tx i {
+    background: repeating-linear-gradient(-55deg,#edf6ff 0 2px,#8099ac 2px 3px,transparent 3px 4px);
+}
+#band-legend[aria-expanded=true] { background:#173139; }
+#band-tuner { flex:1; min-height:0; display:grid; grid-template-rows:repeat(4,minmax(0,1fr)) clamp(29px,8vh,52px); gap:3px; }
+#band-tuner .band-btn {
+    min-height:0; padding:0 6px; text-align:left; position:relative; color:var(--bc);
+    display:flex; flex-direction:column; justify-content:center; gap:clamp(2px,.75vh,7px);
+    background:linear-gradient(105deg,#0c2028,#091820); border:1px solid #1e343d; border-radius:4px;
+}
+#band-tuner .tuned { background:linear-gradient(100deg,color-mix(in srgb,var(--bc) 12%,#05111b),#091a23); border-left:2px solid var(--bc); padding-left:5px; }
+#band-tuner .band-btn.hot { border-color:var(--bc); }
+#band-tuner .band-btn:active, #band-tuner .ai-btn:active { background:#25424e; }
+.bt-head { display:flex; align-items:center; font-size:clamp(11px,2.8vh,15px); line-height:1; font-weight:750; gap:4px; }
+.bt-head svg { width:1.25em; height:1.25em; fill:none; stroke:currentColor; stroke-width:1.85; stroke-linecap:round; stroke-linejoin:round; }
+.bt-head b { font-size:clamp(10px,2.5vh,13px); line-height:1.35; min-width:24px; text-align:center; margin-left:auto; color:#a0b1bb; }
+.tuned .bt-head b { background:var(--bc); border-radius:3px; color:#031316; }
+.bt-head small { font-size:9px; }
+.bt-bar, .bt-tx, .rx-scale { position:relative; background:#263d47; display:block; overflow:hidden; border-radius:1px; }
+.bt-bar { height:clamp(5px,1.65vh,13px); }
+.bt-tx { height:clamp(3px,1vh,7px); background:#20313c; }
+.bt-bar i, .bt-tx i, .rx-scale i { display:block; width:0; height:100%; }
+.bt-bar i, .rx-scale i { background:var(--bc); }
+.bt-bar::after,.rx-scale::after { content:''; position:absolute; inset:0; background:repeating-linear-gradient(90deg,transparent 0 calc(5% - 1px),#04101880 calc(5% - 1px) 5%); }
+.bt-bar::before, .rx-scale::before, .bt-tx em { content:''; position:absolute; top:0; bottom:0; left:50%; width:1px; z-index:1; background:#fff; }
+.bt-tx em { left:0; width:2px; transform:translateX(-100%); }
+#band-tuner .ai-btn { display:flex; align-items:center; gap:5px; padding:0 6px; font-size:11px; font-weight:600; background:#0a2126; border:1px solid #23434b; border-radius:4px; color:#7ff5d8; }
+#band-tuner .ai-btn.hot { color:#ffbd82; }
+.ai-seg { display:flex; gap:2px; flex:1; height:9px; transform:skew(-12deg); }
+.ai-seg i { flex:1; background:#314551; }
+.ai-seg i.on { background:currentColor; }
+.ai-val { color:#d5e9e9; font-size:10px; }
+@media (max-height:370px) {
+    #hud-left #minimap-container { width:min(100%,23vh); align-self:center; }
+    #band-tuner,.band-btn { gap:2px; }
+    #band-tuner .band-btn { gap:2px; }
+    #band-legend { height:20px; }
+}
+@media (max-height:310px) {
+    #hud-left #minimap-container { width:min(100%,19vh); }
+    #band-tuner { grid-template-rows: repeat(5,minmax(0,1fr)); }
+    #band-tuner .band-btn { gap:1px; }
+    .bt-head { font-size:10px; }
+    .bt-tx { height:2px; }
+}
+/* 受信・発信・信号一覧。操作中も自艦の周りを見やすいよう左に寄せる。 */
+#hud-expo { font-family:inherit; cursor:pointer; pointer-events:auto; }
+#hud-expo::after { content:'▾'; }
+#hud-expo[aria-expanded=true]::after { content:'▴'; }
+body:not(.in-game) #sig-audit, #sig-audit[hidden], #sig-audit [hidden] { display:none; }
+#sig-audit {
+    position:absolute; z-index:51; pointer-events:auto;
+    top:calc(var(--hud-top) + 6px); left:calc(var(--hud-left) + 6px);
+    width:min(366px,max(236px,calc(var(--field-cx) - var(--hud-left) - 22px)),calc(100% - var(--hud-left) - var(--hud-right) - 12px));
+    max-height:calc(100% - var(--hud-top) - 14px); overflow:auto;
+    border:1px solid #3a636f; border-radius:7px; background:#06141dfc;
+    font:12px/1.45 system-ui,sans-serif; color:#dcedf2; font-variant-numeric:tabular-nums;
+    box-shadow:0 8px 24px #0006; overscroll-behavior:contain; touch-action:pan-y;
+}
+#sig-audit header { position:sticky; top:0; z-index:3; display:flex; align-items:stretch; background:#0b222c; }
+#sig-audit header button { border:0; padding:0; background:none; color:#9abbc6; font-size:13px; font-weight:700; flex:1; min-height:38px; }
+#sig-audit header button[aria-pressed=true] { color:#74ffda; background:#12333a; box-shadow:inset 0 -2px #49ebc4; }
+#sig-audit header #sig-audit-close { flex:0 0 40px; font-size:16px; color:#cee4e8; }
+#sig-audit section { padding:0 12px 10px; }
+.sig-caption { display:flex; align-items:baseline; justify-content:space-between; padding:10px 0 6px; font-size:13px; }
+.sig-caption span, #sig-audit footer { font-size:11px; color:#98b7c1; }
+#sig-audit footer { margin-top:7px; }
+#sig-audit p { margin:7px 0 0; color:#ffd398; }
+#sig-audit table { width:100%; border-collapse:collapse; }
+#sig-audit th, #sig-audit td { text-align:right; padding:4px 2px; border-bottom:1px solid #1d3641; white-space:nowrap; }
+#sig-audit tr > :first-child { text-align:left; }
+#sig-audit tbody tr:first-child { font-weight:bold; font-size:13px; background:#0e2831; }
+#sig-audit th { color:var(--bc, #a4bdc5); }
+#sig-audit .cut { color:#85bfbd; }
+#sig-audit .zero { color:#587482; }
+.rx-line { display:grid; grid-template-columns:52px 34px 1fr 52px 58px; align-items:center; gap:5px; height:37px; border-bottom:1px solid #1a313c; color:#adc3ce; font-size:11px; }
+.rx-line b,.rx-line strong { color:var(--bc); font-size:12px; }
+.rx-scale { height:9px; }
+.rx-line strong,.rx-line em { text-align:right; font-style:normal; }
+.rx-line em { color:#cfe2ea; }
+#sl-rows { display:grid; gap:5px; }
+#sl-rows .sl-row {
+    display:grid; grid-template-columns:1fr 42px; gap:4px; text-align:left; align-items:center;
+    color:#e1f1f8; border:1px solid #223d49; border-left:3px solid var(--bc,#90b1c3);
+    background:#0b202b; padding:7px 8px; border-radius:4px; position:relative;
+}
+#sl-rows .sl-row:disabled { cursor:default; opacity:1; }
+#sl-rows .sl-row::after { position:absolute; content:''; left:0; bottom:0; width:var(--p); height:2px; background:var(--bc,#7acce4); }
+#sl-rows .sl-row.lk { border-color:#57e4c4; background:#0d3035; }
+.sl-l1 { display:flex; align-items:center; gap:8px; font-size:12px; }
+.sl-l1 i { font-style:normal; color:var(--bc); font-size:11px; }
+.sl-l1 em { margin-left:auto; color:#ffdc9d; font-style:normal; font-size:11px; }
+.sl-ai,.sl-info { display:block; margin-top:2px; color:#c3dce4; font-size:11px; }
+.sl-ai.dim,.sl-info { color:#94afbb; }
+.sl-pc { text-align:right; font-size:14px; font-weight:bold; }
+.sl-pc small { color:#98b7c1; font-size:10px; font-weight:normal; display:block; }
+.sl-empty { text-align:center; padding:15px 0; color:#93b5c3; }
+@media (max-height:360px) {
+    #sig-audit header button { min-height:34px; }
+    .rx-line { height:32px; }
+    .sig-caption { padding:6px 0 3px; }
+}
+
+@media (max-width:800px) {
+    #sig-audit section { padding:0 7px 7px; }
+    #sig-audit table, #sig-audit tbody tr:first-child { font-size:11px; }
+    #sig-audit th, #sig-audit td { padding:4px 1px; }
+    #sig-audit tr > :first-child { white-space:normal; }
+    .rx-line { grid-template-columns:45px 24px 1fr 50px 45px; gap:3px; }
+    .rx-line b, .rx-line strong { font-size:11px; }
+    .sl-l1 { flex-wrap:wrap; gap:2px 5px; }
+}
+@media (max-height:370px) {
+    #sd-progress-bar { position:relative; line-height:12px; }
+    #sd-progress-bar > :first-child { margin:0 !important; }
+    #sd-progress-bar > :last-child { position:absolute; right:0; width:30%; top:3px; }
+    #view3d-label { bottom:17%; font-size:8px; white-space:nowrap; }
+    #band-tuner .band-btn { padding-inline:4px; }
+    #band-tuner .band-btn.tuned { padding-left:3px; }
+    .bt-head { gap:3px; }
+}
+@media (max-height:360px) {
+    #sig-audit p, #sig-audit footer { font-size:11px; line-height:1.35; margin-top:4px; }
+    #sig-audit .rx-line { height:30px; }
+}

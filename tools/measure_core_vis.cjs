@@ -107,7 +107,9 @@ const cases = []; for (const [a, b] of pairs) for (const sd of SEEDS) cases.push
                 } else if (byP !== (flash.firstBy === 'p')) flash.reply ??= _frameCount - flash.firstF;
             };
             const step = window.stepWorld;
-            let contact = false;
+            let contact = false, mutualRun = 0;
+            // 初発射以降、双方の艦体が同時に見える時間。敵COMが判断を休むフレームも視界判定で数える。
+            timing.mutual = 0; timing.longestMutual = 0; timing.afterShot = 0;
             window.stepWorld = function () {
                 step();
                 const e = E0();
@@ -115,6 +117,11 @@ const cases = []; for (const [a, b] of pairs) for (const sd of SEEDS) cases.push
                 const pSee = e.inVision, eSee = e._sawPlayerF === _frameCount;
                 if (flash.firstF != null) {
                     const dt = _frameCount - flash.firstF;
+                    timing.afterShot++;
+                    if (pSee && e._coreSees) {
+                        timing.mutual++;
+                        timing.longestMutual = Math.max(timing.longestMutual, ++mutualRun);
+                    } else mutualRun = 0;
                     if (flash.firstBy === 'p' ? e._coreSees : pSee) flash.firstHull ??= dt;
                     if (flash.firstBy === 'p' ? eSee : pSee) flash.firstRead ??= dt;
                 }

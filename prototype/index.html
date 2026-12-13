@@ -14,7 +14,7 @@
     <link rel="manifest" href="manifest.webmanifest?v=165">
     <meta name="theme-color" content="#020a06">
     <!-- ?v= は game.js/style.css を変更するたびに必ず更新する (キャッシュバスティング) -->
-    <link rel="stylesheet" href="style.css?v=20261213-n260">
+    <link rel="stylesheet" href="style.css?v=20261213-n263">
     <link
         href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Share+Tech+Mono&family=Inter:wght@300;400;600&display=swap"
         rel="stylesheet">
@@ -32,6 +32,30 @@
 
         <!-- UI Overlay -->
         <div id="ui-layer">
+            <aside id="sig-audit" hidden aria-label="信号モニター">
+                <header>
+                    <button type="button" data-page="rx">受信</button>
+                    <button type="button" data-page="tx">自艦放射</button>
+                    <button type="button" data-page="list">信号一覧</button>
+                    <button type="button" id="sig-audit-close" aria-label="信号モニターを閉じる">✕</button>
+                </header>
+                <section id="sig-rx" hidden>
+                    <div class="sig-caption"><b>受信強度</b><span id="sig-rx-source"></span></div>
+                    <div id="sig-channels"></div>
+                    <p id="sig-rx-note"></p>
+                    <footer>白線を超えた信号　◆ 同調中　◇ 未同調<br><span id="sig-gain"></span></footer>
+                </section>
+                <section id="sig-tx" hidden>
+                    <div class="sig-caption"><b>放射の内訳</b><span>各帯域の最大値を100で表示</span></div>
+                    <div id="sig-audit-body"></div>
+                    <footer>斜線は現在値、縦棒は直近約1秒のピーク。負の値は抑制分。敵の受信状況は不明。</footer>
+                </section>
+                <section id="sig-list" hidden>
+                    <div class="sig-caption"><b id="sl-sub"></b><span id="sl-action"></span></div>
+                    <div id="sl-rows"></div>
+                    <footer id="sl-detail"></footer>
+                </section>
+            </aside>
             <!-- ═══ 第14弾: 横画面HUD — 上帯(状況) / 左列(地図+受信機) / 右列(行動) / 中央=フィールド ═══ -->
             <div id="hud-top">
                 <button class="tb-menu-btn btn" id="menu-btn" title="メニュー">
@@ -44,7 +68,7 @@
                     <span id="hud-hp-text">100%</span>
                 </div>
                 <button id="hud-parts" title="部品 (取り付け枠)。押すと一覧 — 付け替えは自分のコロニーのドックで">部品 0/5</button>
-                <span id="hud-expo" class="expo-0" title="脅威の兆候 (観測できたものだけ): 静穏 / 受信=信号を受けた / 照射=探信・照準波を受けた / 攻撃=被弾・ミサイル・ビームのチャージ"><i></i><b id="hud-expo-text">静穏</b></span>
+                <button type="button" id="hud-expo" class="expo-0" aria-expanded="false" aria-controls="sig-audit" title="押すと信号モニターを表示。脅威の兆候 (観測できたものだけ): 静穏 / 受信=信号を受けた / 照射=探信・照準波を受けた / 攻撃=被弾・ミサイル・ビームのチャージ"><i></i><b id="hud-expo-text">静穏</b></button>
                 <div id="xo-bar" class="xo-idle">
                     <span id="xo-dot"></span>
                     <span id="xo-label">AI</span>
@@ -58,7 +82,7 @@
                 <button id="btn-reset" style="display:none">reset</button>
             </div>
 
-            <!-- 左列: ミニマップ + 4帯域ミキサー (受信=太バー / 自艦放射=細バー)。タップで同調 -->
+            <!-- 左列: ミニマップ + 4帯域の受信・放射計。タップで同調 -->
             <div id="hud-left">
                 <div id="minimap-container">
                     <canvas id="minimapCanvas" tabindex="0" role="button" aria-label="試験的な3D表示に切り替える" aria-pressed="false"></canvas>
@@ -75,14 +99,26 @@
                         <div id="sd-progress-fill" style="height:100%; width:0%; background:#00ffaa; transition:width 0.3s;"></div>
                     </div>
                 </div>
-                <div id="band-tuner" title="受信機: 太いバー=受信レベル (刻み=方位が取れるライン) / 細いバー=自艦の放射">
-                    <button class="band-btn tuned" data-band="heat" title="熱帯域 — タップで OFF → 弱 → 中 → 強 → OFF (弱=距離×0.7・漏れ小 / 強=距離×1.35・漏れ大) (1)"><span class="bt-label">HEAT</span><span class="bt-meter"><span class="bt-bar"><span class="bt-fill"></span><span class="bt-notch"></span></span><span class="bt-tx"><span class="bt-tx-fill"></span></span></span></button>
-                    <button class="band-btn" data-band="optic" title="光学帯域 — タップで OFF → 弱 → 中 → 強 → OFF (弱=距離×0.7・漏れ小 / 強=距離×1.35・漏れ大) (2)"><span class="bt-label">OPT</span><span class="bt-meter"><span class="bt-bar"><span class="bt-fill"></span><span class="bt-notch"></span></span><span class="bt-tx"><span class="bt-tx-fill"></span></span></span></button>
-                    <button class="band-btn" data-band="em" title="電磁波帯域 — タップで OFF → 弱 → 中 → 強 → OFF (弱=距離×0.7・漏れ小 / 強=距離×1.35・漏れ大) (3)"><span class="bt-label">EM</span><span class="bt-meter"><span class="bt-bar"><span class="bt-fill"></span><span class="bt-notch"></span></span><span class="bt-tx"><span class="bt-tx-fill"></span></span></span></button>
-                    <button class="band-btn" data-band="higgs" title="ヒッグス帯域 — タップで OFF → 弱 → 中 → 強 → OFF (弱=距離×0.7・漏れ小 / 強=距離×1.35・漏れ大) (4)"><span class="bt-label">HGS</span><span class="bt-meter"><span class="bt-bar"><span class="bt-fill"></span><span class="bt-notch"></span></span><span class="bt-tx"><span class="bt-tx-fill"></span></span></span></button>
+                <button id="band-legend" type="button" aria-controls="sig-audit" aria-expanded="false" aria-label="受信・放射の詳細"><span>受信</span><span>自艦</span><b>›</b></button>
+                <div id="band-tuner" role="group" aria-label="受信感度とAI出力">
+                    <button type="button" class="band-btn off" data-band="heat">
+                        <span class="bt-head"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 17c-5-5 5-7 0-14 M10 17c-5-5 5-7 0-14 M16 17c-5-5 5-7 0-14"/></svg>熱<small></small><b>OFF</b></span>
+                        <span class="bt-bar"><i></i></span><span class="bt-tx"><i></i><em></em></span>
+                    </button>
+                    <button type="button" class="band-btn off" data-band="optic">
+                        <span class="bt-head"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M1 10Q10 -3 19 10Q10 23 1 10Z M13 10a3 3 0 1 1-6 0a3 3 0 1 1 6 0"/></svg>光<small></small><b>OFF</b></span>
+                        <span class="bt-bar"><i></i></span><span class="bt-tx"><i></i><em></em></span>
+                    </button>
+                    <button type="button" class="band-btn off" data-band="em">
+                        <span class="bt-head"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M1 10h4l3-7 4 14 3-7h4"/></svg>EM<small></small><b>OFF</b></span>
+                        <span class="bt-bar"><i></i></span><span class="bt-tx"><i></i><em></em></span>
+                    </button>
+                    <button type="button" class="band-btn off" data-band="higgs">
+                        <span class="bt-head"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10Q3 5 10 3Q17 5 17 10Q17 15 10 17Q3 15 3 10Z M10 7v6M7 10h6"/></svg>HGS<small></small><b>OFF</b></span>
+                        <span class="bt-bar"><i></i></span><span class="bt-tx"><i></i><em></em></span>
+                    </button>
                     <button id="btn-ai-level" class="ai-btn" title="AIの解析力 — タップで 低 → やや低 → 標準 → 高 → 最大 (高いほど解析・識別・助言・命中の観測が速く正確。代わりに演算の電磁波・熱が漏れる。低いと漏れは減るが誤判断が増える)"><span class="ai-lab">AI</span><span class="ai-seg"><i></i><i></i><i></i><i></i><i></i></span><span class="ai-val">標準</span></button>
                 </div>
-                <div id="band-legend"><span class="bl-rx">受信</span><span class="bl-tx">自艦の放射</span></div>
             </div>
 
             <!-- 右列: 行動 (第27弾: 航法・追跡・射撃は撤去 — 追跡=リング/推定円をタップ・射撃=地図を長押し) -->
@@ -364,16 +400,10 @@
                          いつでも1タップで止められる一時停止に置き換えた (倍速の選択は展開した #zoom-stack の方で行う) -->
                     <button id="btn-pause-fixed" title="一時停止 (P) — 止めている間も地図を見て指示を出せる">Ⅱ</button>
                     <!-- 第167弾 (オーナー): 受信中でロックできる信号の一覧 — AIの評価・解析の進み・タップでロック -->
-                    <button id="btn-siglist" title="受信中の信号の一覧 (タップでロック)"><i class="ico" style="--ico:url(assets/icons/icon_siglist.png)"></i><small id="siglist-n"></small></button>
+                    <button id="btn-siglist" title="信号一覧（タップで追跡・解除）"><i class="ico" style="--ico:url(assets/icons/icon_siglist.png)"></i><small id="siglist-n"></small></button>
                     <button id="zoom-fab" title="倍速・一時停止・拡大縮小 (タップで開く)"><i class="ico" id="zoom-fab-ico" style="--ico:url(assets/icons/icon_speed.png)"></i><small id="zoom-fab-sub"></small></button>
                 </div>
             </div>
-            <div id="sig-list" class="hidden">
-                    <div class="sl-head"><b>信号一覧</b><span id="sl-sub"></span><button id="sl-close" title="閉じる">✕</button></div>
-                    <div id="sl-rows"></div>
-                    <div class="sl-foot">背景の緑 = 解析の進み / 右の% = 解析 / AIの評価は 演算力と解析が進むほど細かく正確になる</div>
-                </div>
-
             <!-- GEN配分ドロワー (上帯のGENで開閉) — ゼロサム配分は「時々変える」設定なので常設しない -->
             <div id="gen-drawer" class="hidden">
                 <div class="gd-head"><span>GEN配分 <small>重点を選ぶ</small></span><button id="gen-drawer-close" title="閉じる">✕</button></div>
@@ -677,7 +707,7 @@
                     <div class="brief-title">作戦要領 <span>HOW TO HUNT</span></div>
                     <div class="brief-lead">霧の中に敵艦が1隻。互いに見えない。<b>先に見つけて撃った方が勝つ。</b>答えは誰も教えてくれない — 聴いた方位から自分で推理する。</div>
                     <ol class="brief-steps">
-                        <li><b class="bs-1">聴く</b>左の受信機: 太いバー=受信、刻みを超えた帯域に<em>同調</em>すると方位が取れる。細いバー=<em>自艦の放射</em>。</li>
+                        <li><b class="bs-1">聴く</b>左の色つきバーが受信、斜線が<em>自艦放射</em>。帯域をタップして感度を変更。白線を超えた信号に<em>同調</em>すると方位が取れる。</li>
                         <li><b class="bs-2">測る</b>自艦リングの点か地図の推定円を<em>タップして追跡</em>し、方位を記録。<em>場所を変えて</em>聴くと方位線が交わり推定円が出る。交わらない=相手が動いている。止まって聴くと方位が鋭くなる。</li>
                         <li><b class="bs-3">撃つ</b>推定円を<em>長押し→射撃</em>。円が小さいほど当たる (見込み%はAIが言う)。針路が読めると推定円に<em>矢印</em>が出て、射撃は弾が届く時の<em>見越し点</em>を狙う。外れれば「そこには居ない」と分かるが、<em>撃った位置を教える</em>。ソナーは正確だが遠くまで聞かれる。</li>
                         <li><b class="bs-4">消える</b>出力を<em>潜航</em>へ。ヒッグスの霧は音を隠すが、動けば<em>航跡が90秒残り</em>、敵はそれを辿ってくる (HIGGS帯で相手の航跡も見える)。見つかったら右列の<em>離脱</em>: 閃光で目を潰す→噴射で距離を取る→<em>機関停止</em>で音を消して漂う。ドローンや艦載機が飛び交う所・嵐・熱雲・岩礁に紛れると見分けにくい (<em>混信</em>)。</li>
@@ -843,26 +873,6 @@
     </div>
     <button id="debug-chip" style="display:none" onclick="dbgShow(true)">◈ DEBUG パネルを開く</button>
 
-    <!-- §4-4: シグネチャ解析パネル (右列 索敵 → SIG一覧 で開く) -->
-    <div id="sig-analysis-panel" style="display:none; position:fixed; left:50%; top:12%; transform:translateX(-50%); width:340px; max-height:74vh; background:rgba(0,8,18,0.97); border:1px solid #00ffaa; border-radius:6px; padding:12px; z-index:600; font-family:'Orbitron',monospace; font-size:9px; color:#aaffdd; box-shadow:0 0 24px rgba(0,255,170,0.18); display:none; flex-direction:column;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #114433; padding-bottom:6px; flex-shrink:0;">
-            <span style="font-size:11px; color:#00ffaa; letter-spacing:1px;">SIGNAL ANALYSIS</span>
-            <button onclick="document.getElementById('sig-analysis-panel').style.display='none'" style="background:none; border:none; color:#ff6666; cursor:pointer; font-size:16px; line-height:1;">✕</button>
-        </div>
-        <!-- ロック中シグネチャ表示 -->
-        <div id="sig-locked-bar" style="display:none; padding:4px 6px; margin-bottom:6px; background:rgba(0,80,40,0.5); border:1px solid #00ff88; border-radius:3px; font-size:8px; color:#00ff88; flex-shrink:0;">
-            TRACKING: <span id="sig-locked-label">--</span>
-            <button onclick="window.unlockSignal && window.unlockSignal()" style="float:right; background:none; border:none; color:#ff8866; cursor:pointer; font-size:9px; padding:0;">解除</button>
-        </div>
-        <!-- シグネチャ一覧 (スクロール) -->
-        <div style="font-size:8px; color:#667766; margin-bottom:4px; flex-shrink:0;">
-            <span>─ 受信シグネチャ一覧 (タップで追跡) ─</span>
-        </div>
-        <div id="sig-analysis-contacts" style="overflow-y:auto; flex:1; min-height:80px; max-height:40vh; margin-bottom:8px; border:1px solid #0a1a12; border-radius:3px; padding:2px;"></div>
-        <!-- 三角測量結果 -->
-        <div id="sig-analysis-result" style="padding:6px; border:1px solid #1a3322; border-radius:3px; min-height:32px; margin-bottom:8px; color:#88ffcc; flex-shrink:0;"></div>
-    </div>
-
     <!-- §4-4: 長押しラジアルメニュー (移動/射撃/キャンセル) -->
     <div id="long-press-menu" style="display:none">
         <!-- 第173弾 (オーナー「長押しメニューが野暮ったい」): SF調の指令パネル — 押した点の方位・距離を見出しに・2列のアイコンボタン -->
@@ -924,7 +934,7 @@
     <div id="speed-picker" role="group" aria-label="倍速を選ぶ" hidden></div>
     <script src="view3d.js?v=20261128-world1"></script>
     <script src="sprite-stack.js?v=20261127c246"></script>
-    <script src="game.js?v=20261213-n261"></script>
+    <script src="game.js?v=20261213-n263"></script>
     <script>
     // アイコンボタン ↔ hidden select の同期
     function setupIconSelect(groupId, selectId) {
@@ -1075,110 +1085,6 @@
             if (typeof sfxUI === 'function') sfxUI('wpn_switch_' + MODES[i].w); else if (typeof playSound === 'function') playSound('ui');
         });
         window.syncWeaponUI();
-    })();
-
-    // ── §4-4: シグネチャ解析モーダル ──────────────────────────────────────
-    (function() {
-        var panel    = document.getElementById('sig-analysis-panel');
-        var SENSOR_COL = { heat: '#ff5000', optic: '#00ffaa', em: '#b432ff', higgs: '#50c8ff' };
-
-        function openPanel() {
-            if (!panel) return;
-            updateSigAnalysisPanel();
-            panel.style.display = 'flex';
-        }
-        function closePanel() { if (panel) panel.style.display = 'none'; }
-
-        window.openSigPanel = openPanel;
-        window.syncSigLockedBar = function() {
-            var bar = document.getElementById('sig-locked-bar');
-            var lbl = document.getElementById('sig-locked-label');
-            var sid = (typeof lockedSignalId !== 'undefined') ? lockedSignalId : null;
-            if (bar) bar.style.display = sid ? 'block' : 'none';
-            if (lbl && sid) lbl.textContent = 'SIG-' + String((_contactLabels && _contactLabels[sid]) || '?').padStart(2, '0');
-        };
-
-        // シグネチャをロック (追跡対象に設定) してパネルを閉じる
-        window.lockSignal = function(sourceId, label) {
-            if (typeof lockedSignalId !== 'undefined') {
-                // game.jsのグローバルを直接書き換え
-                window._lockSignal(sourceId);
-            }
-            var bar = document.getElementById('sig-locked-bar');
-            var lbl = document.getElementById('sig-locked-label');
-            if (bar) bar.style.display = 'block';
-            if (lbl) lbl.textContent = label;
-            closePanel();
-        };
-
-        window.unlockSignal = function() {
-            if (typeof window._lockSignal === 'function') window._lockSignal(null);
-            var bar = document.getElementById('sig-locked-bar');
-            if (bar) bar.style.display = 'none';
-            updateSigAnalysisPanel();
-        };
-
-        // パッシブ方位ウェッジからシグネチャ一覧と三角測量結果を更新
-        window.updateSigAnalysisPanel = function() {
-            var cEl = document.getElementById('sig-analysis-contacts');
-            var rEl = document.getElementById('sig-analysis-result');
-            if (!cEl || !rEl) return;
-
-            var bs = (typeof passiveBearings !== 'undefined') ? passiveBearings : [];
-            var locked = (typeof lockedSignalId !== 'undefined') ? lockedSignalId : null;
-
-            if (bs.length === 0) {
-                cEl.innerHTML = '<div style="color:#556655; text-align:center; padding:10px;">シグネチャなし — パッシブ探知を待機中</div>';
-            } else {
-                // sourceIdでグループ化 (最新の方位線を代表値に)
-                var groups = {};
-                bs.forEach(function(b) {
-                    var sid = b.sourceId || 'unknown';
-                    if (!groups[sid] || b.life > groups[sid].life) groups[sid] = b;
-                });
-
-                var rows = Object.keys(groups).map(function(sid) {
-                    var b = groups[sid];
-                    var col = SENSOR_COL[b.sensor] || '#aaffdd';
-                    var freshPct = Math.round(b.life / b.maxLife * 100);
-                    var bMin = ((b.bearingDeg || 0) - (b.halfWidthDeg || 0) + 360) % 360;
-                    var bMax = ((b.bearingDeg || 0) + (b.halfWidthDeg || 0)) % 360;
-                    var isLocked = sid === locked;
-                    var no = b.contactNo || '?';
-                    var countAll = bs.filter(function(x) { return x.sourceId === sid; }).length;
-                    var label = 'SIG-' + String(no).padStart(2, '0');
-                    var bg = isLocked ? 'rgba(0,80,40,0.5)' : 'transparent';
-                    var border = isLocked ? '1px solid #00ff88' : '1px solid transparent';
-                    return '<div data-sid="' + sid + '" onclick="window.lockSignal(\'' + sid.replace(/'/g,"\\'")+'\',\'' + label + '\')" '
-                        + 'style="display:flex; justify-content:space-between; align-items:center; padding:5px 4px; '
-                        + 'border-bottom:1px solid #0a1a12; cursor:pointer; background:' + bg + '; border:' + border + '; border-radius:2px; margin-bottom:2px;">'
-                        + '<span style="color:' + col + '; min-width:42px; font-size:8px;">' + (b.sensorLabel || b.sensor) + '</span>'
-                        + '<span style="color:#cce; min-width:44px; font-size:9px; font-weight:bold;">' + label + '</span>'
-                        + '<span style="min-width:72px; font-size:8px; text-align:center;">' + Math.round(bMin) + '°〜' + Math.round(bMax) + '°</span>'
-                        + '<span style="color:#88aa88; min-width:26px; font-size:8px; text-align:right;">' + Math.round((b.strength||0)*100) + '%</span>'
-                        + '<span style="color:#' + (freshPct>50?'44aa44':'886644') + '; min-width:20px; font-size:8px; text-align:right;">' + countAll + '×</span>'
-                        + (isLocked ? '<span style="color:#00ff88; font-size:8px; margin-left:4px;">★</span>' : '<span style="font-size:8px; margin-left:4px; color:#334433;">▶</span>')
-                        + '</div>';
-                }).join('');
-
-                cEl.innerHTML = '<div style="display:flex; justify-content:space-between; color:#445544; padding:2px 4px; margin-bottom:3px; border-bottom:1px solid #1a2a1a; font-size:7px;">'
-                    + '<span>センサー</span><span>ID</span><span>方位範囲</span><span>強度</span><span>計測</span><span></span></div>' + rows;
-            }
-
-            // 追跡中シグネチャの状況 (第15弾: 記録した方位線の本数・基線・交点の幅)
-            var sa = locked && (typeof _signalAnalysis !== 'undefined') ? _signalAnalysis[locked] : null;
-            if (!locked || !sa) {
-                rEl.innerHTML = '<div style="color:#556655; font-size:8px;">シグネチャを選ぶと方位の記録を開始 — 場所を変えて聴くほど交点が締まる</div>';
-            } else {
-                var fx = sa.fix;
-                var col2 = !fx ? '#ff9a40' : (fx.r > 2400 ? '#ffaa00' : (fx.r > 900 ? '#ffe070' : '#50ff80'));
-                var head = fx ? ('推定位置 ±' + Math.round(fx.r) + 'u' + (fx.chi2 > 4 ? ' — 方位線が食い違う(移動中)' : '')) : '交点なし — 方位だけ';
-                rEl.innerHTML = '<div style="color:' + col2 + '; font-size:10px; margin-bottom:3px;">' + head + '</div>'
-                    + '<div style="font-size:8px;">方位の記録 ' + (sa.obs ? sa.obs.length : 0) + '本 / 観測点の横の広がり ' + Math.round(sa.base || 0) + 'u' + (sa.ping ? ' / ソナー反響あり' : '') + '</div>';
-            }
-        };
-
-        window.runSigAnalysis = function() { updateSigAnalysisPanel(); };
     })();
 
     // 長押しメニュー: メニュー外タップで閉じる
