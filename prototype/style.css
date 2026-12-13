@@ -3438,3 +3438,15 @@ body.in-game #zoom-ctl.open #zoom-fit:not([hidden]),
 body.in-game #zoom-ctl #zoom-fit[aria-pressed=true]:not([hidden]) {
     display:block; color:#abf5ff; border-color:#58c6d9; background:#0c2934;
 }
+
+/* 第265弾。横スクロールする操作列とは別の行に、目視中の進路予測を置く。 */
+#combat-bar.core-watch:not(.hidden) {
+    display:grid; grid-template-columns:repeat(4,max-content);
+    pointer-events:auto; touch-action:pan-x;
+}
+#combat-bar.core-watch #cb-state:not(:empty) {
+    grid-area:1 / 1 / 2 / -1; justify-self:start; position:sticky; left:0;
+    background:rgba(0,16,22,.92); border-left:2px solid #52ebca;
+    padding:3px 8px; font-size:11px; color:#b2fff1; white-space:nowrap;
+}
+#combat-bar.core-watch #cb-state:empty { display:none; }

@@ -106,6 +106,8 @@ const cases = []; for (const [a, b] of pairs) for (const sd of SEEDS) cases.push
                     flash.firstBy = timing.first;
                 } else if (byP !== (flash.firstBy === 'p')) flash.reply ??= _frameCount - flash.firstF;
             };
+            // 両席の光学判定と行動側の読取を分ける。発射後の位置を初射の評価に混ぜない。
+            const opening = timing.opening = { p:null, e:null, lost:null, inRange:null, aligned:null, states:{} };
             const step = window.stepWorld;
             let contact = false, mutualRun = 0;
             // 初発射以降、双方の艦体が同時に見える時間。敵COMが判断を休むフレームも視界判定で数える。
@@ -115,6 +117,20 @@ const cases = []; for (const [a, b] of pairs) for (const sd of SEEDS) cases.push
                 const e = E0();
                 if (!e || e.hp <= 0 || player.hp <= 0) return;
                 const pSee = e.inVision, eSee = e._sawPlayerF === _frameCount;
+                if (pSee) opening.p ??= _frameCount;
+                if (e._coreSees) opening.e ??= _frameCount;
+                if (flash.firstF == null && (opening.p == null) !== (opening.e == null)) {
+                    const byP = opening.p != null;
+                    const me = byP ? player : e, other = byP ? e : player;
+                    if (!(byP ? pSee : e._coreSees)) opening.lost ??= _frameCount;
+                    else if (Math.hypot(other.x-me.x, other.y-me.y) <= CORE.mslRange) {
+                        opening.inRange ??= _frameCount;
+                        const angle = Math.atan2(other.y-me.y, other.x-me.x);
+                        if (Math.abs(_angDiff(angle, me.angle)) <= WEAPON_FIRE_ARC.missile) opening.aligned ??= _frameCount;
+                        const phase = byP ? 'player' : e.aiState;
+                        opening.states[phase] = (opening.states[phase] || 0) + 1;
+                    }
+                }
                 if (flash.firstF != null) {
                     const dt = _frameCount - flash.firstF;
                     timing.afterShot++;
