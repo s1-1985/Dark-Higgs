@@ -108,6 +108,9 @@ const cases = []; for (const [a, b] of pairs) for (const sd of SEEDS) cases.push
             };
             // 両席の光学判定と行動側の読取を分ける。発射後の位置を初射の評価に混ぜない。
             const opening = timing.opening = { p:null, e:null, lost:null, inRange:null, aligned:null, states:{} };
+            // 目視の成立を毎フレーム両席で記録する。0=双方見えず、1=自機のみ、2=敵のみ、3=双方。
+            // COMが判断を休止しただけのフレームを失探に数えない。初射時に未発見なら初観測まで失探に含めない。
+            const optical = timing.optical = [];
             const step = window.stepWorld;
             let contact = false, mutualRun = 0;
             // 初発射以降、双方の艦体が同時に見える時間。敵COMが判断を休むフレームも視界判定で数える。
@@ -134,6 +137,10 @@ const cases = []; for (const [a, b] of pairs) for (const sd of SEEDS) cases.push
                 if (flash.firstF != null) {
                     const dt = _frameCount - flash.firstF;
                     timing.afterShot++;
+                    const state = (pSee ? 1 : 0) | (e._coreSees ? 2 : 0);
+                    const last = optical[optical.length - 1];
+                    if (last && last[0] === state) last[1]++;
+                    else optical.push([state, 1]);
                     if (pSee && e._coreSees) {
                         timing.mutual++;
                         timing.longestMutual = Math.max(timing.longestMutual, ++mutualRun);

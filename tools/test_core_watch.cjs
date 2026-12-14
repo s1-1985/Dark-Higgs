@@ -49,13 +49,48 @@ const {chromium} = require('playwright');
                 check(!coreWaitManeuver(me),'離れていく相手');
                 _frameCount++;obs.y++;coreWatch(me,obs);
                 check(!coreWaitManeuver(me),'射程外を通過');
-                _frameCount++;obs.x=me.x+4000;coreWatch(me,obs);
+                _frameCount++;obs.x=me.x+4000;obs.y=me.y;coreWatch(me,obs);
                 check(coreWaitManeuver(me)?.spd===0,'射程内で減速');
                 const fire=me._lastFireType, reload=me===player?'missileReloading':'_mReload', old=me[reload];
-                me[reload]=1;me._lastFireType='missile';
-                check(!coreVisualWeapon(me,4000,0,'missile') && coreWaitManeuver(me)?.why==='slip','再装填で離脱');
+                const prev={angle:me.angle,x:me.x,y:me.y,currentSpeed:me.currentSpeed,speed:me.speed,
+                    _v:me._v,_driftF:me._driftF,_driftA:me._driftA,_lastFireF:me._lastFireF};
+                me[reload]=1;me._lastFireType='missile';me._lastFireF=_frameCount;
+                me.angle=0;
+                check(!coreVisualWeapon(me,4000,0,'missile') && coreWaitManeuver(me)?.why==='break','再装填で離脱転舵');
                 check(combatManeuver(me,obs.x,obs.y,null,1800,'face','evade',null,obs,true).why==='dodge','緊急回避を優先');
+                check(!['break','slip'].includes(combatManeuver(me,obs.x,obs.y,null,1800,'face','attack',null,null,false).why),'間合い指定を優先');
+                me.angle=Math.PI/2;me.currentSpeed=1;
+                me._lastFireF=_frameCount-FIRE_FLASH_FRAMES+1;
+                check(coreWaitManeuver(me)?.why==='break','両席とも信号の最終フレームまで転舵');
+                _frameCount++;coreWatch(me,obs);
+                const fog=getHiggsIntensity;
+                try {
+                    me.angle=0;
+                    getHiggsIntensity=()=>0;
+                    check(coreWaitManeuver(me)?.why==='break','晴れ間では敵に向かっている間に推進を切らない');
+                    getHiggsIntensity=()=>0.3;
+                    check(coreWaitManeuver(me)?.why==='slip','雲では先に機関を切る');
+                } finally {getHiggsIntensity=fog;}
+                me.angle=Math.PI/2;
+                const m=coreWaitManeuver(me);
+                check(m.why==='slip' && m.spd===0,'惰性に移る');
+                coreDrift(me,m.ang);
+                const y=me.y, v=me.currentSpeed;
+                check(coreSlipping(me) && me.angle<Math.PI/2 && me.x===prev.x && y>prev.y && v<1,'進路を保って減速し艦首だけ戻す');
+                _frameCount++;coreWatch(me,obs);
+                check(coreWaitManeuver(me)?.why==='slip','再加速しない');
+                coreDrift(me,0);
+                check(me.x===prev.x && me.y>y && me.currentSpeed<v,'雲の抵抗と惰性');
+                if(me!==player) {
+                    const pos=me.y;me._coastIfIdle();
+                    check(pos===me.y && me._v===me.currentSpeed,'二重移動なし');
+                }
+                _frameCount++;coreWatch(me,{x:me.x+100,y:me.y});
+                check(!coreWaitManeuver(me),'近接戦を優先');
                 me[reload]=old;me._lastFireType=fire;
+                Object.assign(me,prev);
+                _frameCount++;coreWatch(me,obs);
+                check(!coreSlipping(me) && coreWaitManeuver(me)?.why==='watch','再装填後に待伏へ戻る');
                 coreWatch(me,null);
                 check(!coreWaitManeuver(me) && !corePassLabel(me),'失探後に現在地を読まない');
             }
@@ -86,8 +121,49 @@ const {chromium} = require('playwright');
             return r.width>0 && r.left>=b.left && r.right<=b.right && b.bottom<=innerHeight;
         }),'進路予測が戦闘バーに収まる');
         if(process.env.SHOT && width===844) await page.screenshot({path:process.env.SHOT});
+        await page.evaluate(()=>{
+            const e=player.targetEntity;
+            // シード501の雲の中で、周囲にも雲のある場所を選ぶ。
+            let site;
+            for (let y=MAP_CY-6000; y<MAP_CY+6000 && !site; y+=250)
+                for (let x=MAP_CX-6000; x<MAP_CX+6000; x+=250)
+                    if (getHiggsIntensity(x,y)>=0.15 && getHiggsIntensity(x+150,y)>0 &&
+                        getHiggsIntensity(x+700,y)===0 && getHiggsIntensity(x+2000,y)===0 &&
+                        coreOpticalLimit(CORE.visMax,corePathDepth({x,y},{x:x+2000,y},2000))>4000) {site={x,y};break;}
+            if (!site) throw Error('試験地点に雲がない');
+            player.x=camera.x=site.x;player.y=camera.y=site.y;
+            e.x=player.x+2000;e.y=player.y;camera.zoom=.09;
+            e.inVision=coreSightPair(e,2000,0);
+            if (!e.inVision) throw Error('試験地点から目視できない');
+            player.currentSpeed=1;player.angle=0;
+            player._lastFireType='missile';player._lastFireF=_frameCount;
+            player.missileReloading=true;player.missileReloadTimer=MISSILE_RELOAD_TIME;
+            for(let i=1;i<=120;i++){
+                _frameCount++;
+                e.inVision=coreSightPair(e,Math.hypot(e.x-player.x,e.y-player.y),0);
+                coreWatch(player,e.inVision?e:null);player.update();
+                if(coreSlipping(player)!==(i>=FIRE_FLASH_FRAMES)) throw Error('機関停止時刻 '+i);
+                if(i===1){
+                    updateCombatBar();
+                    if(!document.getElementById('cb-state').textContent.includes('離脱転舵')) throw Error('初動の表示');
+                }
+            }
+            if(!coreSlipping(player) || player._signalInput.engineOn || playerCoasting || !player._signalInput.mslReload)
+                throw Error('機関だけを自動停止して再装填の信号を残す');
+            renderWorld();updateCombatBar();updateTacStrip();
+        });
+        assert.match(await page.textContent('#cb-state'),/機関停止・惰性航行 [0-9]{3}°.*あと8秒/);
+        assert.ok(await page.evaluate(()=>{
+            const r=document.getElementById('cb-state').getBoundingClientRect();
+            return r.width>0 && r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight;
+        }),'離脱の表示が画面に収まる');
+        if(process.env.DRIFT_SHOT && width===844) await page.screenshot({path:process.env.DRIFT_SHOT});
         await tap('#combat-bar [data-v="manual"]');
         assert.equal(await page.evaluate(()=>combatMode.mode),'manual');
+        assert.ok(await page.evaluate(()=>{
+            _frameCount++;coreWatch(player,player.targetEntity);player.update();
+            return !coreSlipping(player) && !playerCoasting;
+        }),'手動で解除');
         await page.evaluate(()=>{coreMode=false;syncCombatBar();});
         assert.equal(await page.textContent(auto),'兵装');
         assert.deepEqual(errors,[]);
