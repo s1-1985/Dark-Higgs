@@ -111,6 +111,9 @@ const cases = []; for (const [a, b] of pairs) for (const sd of SEEDS) cases.push
             // 目視の成立を毎フレーム両席で記録する。0=双方見えず、1=自機のみ、2=敵のみ、3=双方。
             // COMが判断を休止しただけのフレームを失探に数えない。初射時に未発見なら初観測まで失探に含めない。
             const optical = timing.optical = [];
+            // 初射を受けた側。最初の返射までの観測と、実際に選べた行動を切り分ける。
+            const response = timing.response = { lightF:null, seen:0, reviewed:0, inRange:0, aligned:0,
+                blind:0, facing:0, coast:0, trace:0, react:0, atFlash:false, replyVisible:null };
             const step = window.stepWorld;
             let contact = false, mutualRun = 0;
             // 初発射以降、双方の艦体が同時に見える時間。敵COMが判断を休むフレームも視界判定で数える。
@@ -137,6 +140,37 @@ const cases = []; for (const [a, b] of pairs) for (const sd of SEEDS) cases.push
                 if (flash.firstF != null) {
                     const dt = _frameCount - flash.firstF;
                     timing.afterShot++;
+                    const own = flash.firstBy === 'e';
+                    const defender = own ? player : e, seen = own ? pSee : e._coreSees;
+                    const reply = own ? timing.fireP : timing.fireE;
+                    if (reply === _frameCount) {
+                        response.replyVisible = !!seen;
+                        response.atFlash = defender._replyF === _frameCount;
+                    }
+                    if (reply == null && dt > 0) {
+                        const p = coreFlashMark(defender);
+                        if (seen) {
+                            response.seen++;
+                            const w = defender._watch;
+                            if (w?.f === _frameCount && _frameCount > w.review) {
+                                response.reviewed++;
+                                const dx=w.x-defender.x, dy=w.y-defender.y;
+                                if (Math.hypot(dx,dy) < actorWeaponRange(defender,'missile')) {
+                                    response.inRange++;
+                                    if (Math.abs(_angDiff(Math.atan2(dy,dx),defender.angle)) < WEAPON_FIRE_ARC.missile)
+                                        response.aligned++;
+                                }
+                            }
+                        } else if (p) {
+                            response.lightF ??= dt;
+                            response.blind++;
+                            if (Math.abs(_angDiff(Math.atan2(p.y-defender.y,p.x-defender.x),defender.angle)) < WEAPON_FIRE_ARC.missile)
+                                response.facing++;
+                            if (defender._signalInput?.engineOn === false) response.coast++;
+                            if (coreTraceHint(defender)) response.trace++;
+                            if (defender._responseF === _frameCount) response.react++;
+                        }
+                    }
                     const state = (pSee ? 1 : 0) | (e._coreSees ? 2 : 0);
                     const last = optical[optical.length - 1];
                     if (last && last[0] === state) last[1]++;
