@@ -3450,3 +3450,17 @@ body.in-game #zoom-ctl #zoom-fit[aria-pressed=true]:not([hidden]) {
     padding:3px 8px; font-size:11px; color:#b2fff1; white-space:nowrap;
 }
 #combat-bar.core-watch #cb-state:empty { display:none; }
+
+/* 第267弾。光点は完全目視と同じ欄で橙色に区別。操作列を横に送っても残す。 */
+#combat-bar #cb-flash[hidden], #combat-bar #cb-reply[hidden] { display:none; }
+#combat-bar.core-watch #cb-flash:not([hidden]) {
+    grid-area:1 / 1 / 2 / -1; justify-self:start; position:sticky; left:0;
+    display:flex; align-items:center; gap:9px; padding:3px 5px 3px 8px;
+    background:rgba(21,14,5,.95); border-left:2px solid #ffbc5d;
+    color:#ffd494; font:11px var(--mono,monospace); white-space:nowrap;
+}
+#combat-bar #cb-reply {
+    border:1px solid #ffbf64; color:#201407; background:#ffca78;
+    padding:6px 9px; font-size:11px; font-weight:bold; pointer-events:auto;
+}
+#combat-bar #cb-reply:disabled { background:transparent; color:#e4b779; border-color:#916c3b; }
