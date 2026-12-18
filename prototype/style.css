@@ -3464,3 +3464,17 @@ body.in-game #zoom-ctl #zoom-fit[aria-pressed=true]:not([hidden]) {
     padding:6px 9px; font-size:11px; font-weight:bold; pointer-events:auto;
 }
 #combat-bar #cb-reply:disabled { background:transparent; color:#e4b779; border-color:#916c3b; }
+
+/* 第268弾。橙の観測点と同じ位置に、推進を切った自艦の進路を水色で表示。 */
+#combat-bar #cb-coast[hidden] { display:none; }
+#combat-bar.core-watch #cb-coast:not([hidden]) {
+    grid-area:1 / 1 / 2 / -1; justify-self:start; position:sticky; left:0;
+    display:flex; align-items:center; gap:9px; padding:2px 4px 2px 8px;
+    background:rgba(1,20,26,.96); border-left:2px solid #62e7ee;
+    color:#b6f5fa; font:11px var(--mono,monospace); white-space:nowrap;
+}
+#combat-bar #cb-keep {
+    border:1px solid #62e7ee; color:#022126; background:#73e5ec;
+    padding:6px 9px; font-size:11px; font-weight:bold; pointer-events:auto;
+}
+#combat-bar #cb-keep[data-mode=restart] { background:#092e35; color:#92f7ff; }
