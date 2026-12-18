@@ -189,6 +189,11 @@ function coreReceiveShot(ob, target, seen) {
     if (!p || p.f >= _frameCount) return;
     ob._pendingFlash = null;
     if (seen) return; // より新しい目視が優先
+    // 第267弾。直前の光と同じ探索範囲内で再発光。自分の発射を挟んだら数え直す。
+    // 直近の一点のみ保持し、二点を結んだ軌道や相手の速度は作らない。
+    const prev = coreFlashMark(ob);
+    if (prev && prev.f < p.f && !(ob._lastFireF >= prev.f) &&
+        Math.hypot(prev.x-p.x,prev.y-p.y) <= CORE.seekR) p.repeat = true;
     ob._flashMark = p;
     const own = ob === player;
     const sa = own ? (_signalAnalysis[enemySid(target)] ||= _newSignalAnalysis()) :
@@ -238,7 +243,7 @@ function drawCoreFlash(ctx, ob) {
         ctx.moveTo(5, 0); ctx.lineTo(11, 0); ctx.rotate(Math.PI / 2);
     }
     ctx.stroke();
-    queueTag(p.x, p.y, '発射地点', Math.floor(age / 60) + '秒前', '#ffbf64', 'top', ctx.globalAlpha);
+    queueTag(p.x, p.y, p.repeat ? '再発光地点' : '発射地点', Math.floor(age / 60) + '秒前', '#ffbf64', 'top', ctx.globalAlpha);
     ctx.restore();
 }
 // 描画用の明るい対象の限界。暗い艦の有無はこのマスクから推測しない。
@@ -318,6 +323,7 @@ function coreBriefShow() {
         '<li><b>' + CORE.scoreWin + '点</b>か<b>' + Math.round(CORE.timeLimit / 3600) + '分</b>で多い方の勝ち。撃沈しても勝ち</li>' +
         '<li>明るい艦は最大12,000u先から見える。水色の雲で双方の視界が縮む。岩石・残骸の濃い部分は光を遮る。雲の縁で機関を止めると、自艦の光を抑えて晴れ間を見張れる。</li>' +
         '<li>発砲光は最大<b>18,000u</b>先に届く。光だけ見えたら発射地点と経過秒数を表示。</li>' +
+        '<li>待伏中は発砲光の方へ艦首を向けて見張る。近くで再び光れば<b>光点へ魚雷</b>で過去の地点に1発。自動攻撃ONでもこの発射は手動。撃てば自艦も光る。</li>' +
         '<li>雲の中では艦も魚雷も航跡を残す。対応帯域で古い跡を拾うとAIが解析。出力を上げると速くなる。<b>来た方角 → 進んだ方角</b>を表示。フォトンは跡が薄く光は強い。</li>' +
         '<li>戦闘バーの<b>待伏</b>で、相手が射程を横切るなら減速して待つ。魚雷発射後は横へ転舵。発光が収まったら、雲の中か敵が真横以降で機関を切る。水色の矢印は惰性で進む方向、緑の三角は艦首。手動で解除。自動攻撃の設定は変わらない。</li>' +
         '<li>魚雷は射程' + CORE.mslRange + 'u・気付かれる前に当てれば×' + CORE.ambushMul + '</li></ul>' +
@@ -1897,6 +1903,49 @@ function coreDrift(me, bearing) {
         me._driftA = me._slipCourse;
         me._v = me.currentSpeed;
     }
+}
+// 発光点を見張る時間は標準魚雷の再装填1回分。古い点は地図上の履歴だけに残す。
+function coreFreshFlash(me) {
+    if (!coreMode || !me || me._watch || me.type === 'fighter') return null;
+    const p = coreFlashMark(me);
+    return p && _frameCount - p.f < MISSILE_RELOAD_TIME && !(me._lastFireF >= p.f) ? p : null;
+}
+// 両席の返射条件。空文字のときだけ、最後に見た光の座標へ1発撃てる。
+function coreReplyBlock(me, p) {
+    if (!p || !p.repeat || p !== coreFreshFlash(me)) return '記録のみ';
+    if (!actorHas(me, 'missile') || !actorAmmo(me, 'missile')) return '魚雷なし';
+    if (me._weaponJamTimer > 0) return '管制停止';
+    if (me.fireCooldown > 0 || !actorReady(me, 'missile')) return '装填中';
+    if (Math.hypot(p.x-me.x, p.y-me.y) > actorWeaponRange(me, 'missile')) return '射程外';
+    const a = Math.atan2(p.y-me.y, p.x-me.x);
+    return Math.abs(_angDiff(a, me.angle)) < WEAPON_FIRE_ARC.missile ? '' : '射角外';
+}
+function coreReply(me, p) {
+    if (coreReplyBlock(me, p)) return false;
+    if (me === player) {
+        if (!fireAtPoint(p.x, p.y, 'missile')) return false;
+        matchRecEvent('fireP', me.x, me.y, '自艦: 再発光した地点に魚雷');
+    } else enemyShoot(me, 'missile', p.x, p.y, '再発光した地点', true);
+    me._replyF = _frameCount;
+    return true;
+}
+function coreRespond(me) {
+    const p = coreFreshFlash(me);
+    if (!p) return false;
+    const own = me === player;
+    // 両COMは目視時と同じく、受信後に判断周期を一度通す。手動の操作は即時。
+    if ((!own || comDemo) && _frameCount <= Math.ceil((p.f + 1) / COM_TICK) * COM_TICK) return false;
+    if (own) {
+        if (playerCoasting || boostT > 0 || engineSwitchT > 0) return false;
+        if (!comDemo && (combatMode.mode === 'manual' || combatMode.range !== 'auto')) return false;
+    } else if (me._engSwT > 0 || me._movedF === _frameCount || me._driftF === _frameCount) return false;
+    if (incomingMissile(me, !own)) return false;
+    const a = Math.atan2(p.y-me.y, p.x-me.x);
+    coreDrift(me, a);
+    me._responseF = _frameCount;
+    // 自動攻撃ONでも、人の操作中に推定座標へ勝手には撃たない。
+    if (p.repeat && (!own || comDemo)) coreReply(me, p);
+    return true;
 }
 // 近接戦・緊急回避・手動の間合い設定には割り込まない。
 function coreWaitManeuver(me) {
@@ -5684,6 +5733,8 @@ class Ship {
                         this._fireOrder = null;
                     }
                 }
+            } else if (coreRespond(this)) {
+                this._cmWhy = 'listen'; this._cmFrame = _frameCount;
             } else if (combatMode.mode !== 'manual' && te && lk && (lk.full || lk.assumed) && !playerCoasting && boostT <= 0 && engineSwitchT <= 0) {
                 // ── 第22弾: 戦闘モード — 正対 / 回り込み で操艦し、射角に入った完全ロックの目標を撃つ (横滑りしない) ──
                 let tx, ty, tAng = null;
@@ -6301,8 +6352,8 @@ class Ship {
             // ──────────────────────────────────────
             // 状態別AI実行
             // ──────────────────────────────────────
-            let _planActive = false;
-            if (this._operation) {
+            let _planActive = !_hideActive && !_supplyActive && coreRespond(this);
+            if (!_planActive && this._operation) {
                 const A = operationActorE(this);
                 const danger = _hardDetect || stratNearE(this) || !!incomingMissile(this, true) || this._sitJ?.phase === 'escape';
                 if (!_supplyActive) operationReviewActive(A, this, _frameCount, danger);
@@ -13623,10 +13674,9 @@ function freeFireAt(wx, wy) {
     return fireAtPoint(wx, wy);
 }
 // 人の入力は上の窓口から、自機COMの任務はここから実行する。
-function fireAtPoint(wx, wy) {
+function fireAtPoint(wx, wy, wType = currentWeapon()) {
     if (!player || player.hp <= 0) return;
     if (player._weaponJamTimer > 0) { logMessage('WEP: 火器管制ダウン — 復旧まで発砲不能', 'warning-msg'); return; }
-    const wType = currentWeapon(); // 第249弾: 予約した射撃と同じ読み元 (選択欄と _curWeapon は change で同期している)
     if (!playerHasWeapon(wType)) { logMessage('WEP: ' + (_WPN_NAME[wType] || wType) + 'は積んでいない', 'warning-msg'); return; } // 第48弾
     // 第46弾: 全兵装が任意の地点へ撃てる。射程より遠い地点は、その方向へ射程いっぱいまで撃つ
     const _dd = Math.hypot(wx - player.x, wy - player.y), _rg = weaponRange(wType);
@@ -20962,7 +21012,7 @@ function enemyArmAmbush(e) {
     const last = sa ? Math.max(sa.obs.length ? sa.obs[sa.obs.length - 1].f : -1e9, sa.ping ? sa.ping.f : -1e9) : -1e9;
     e._armUnseen = !e.inVision && _frameCount - last > 600 && _frameCount > (player._alertUntil || 0); e._armF = _frameCount;
 }
-function enemyShoot(e, wType, ax, ay, why) {
+function enemyShoot(e, wType, ax, ay, why, pointOnly = false) {
     enemyArmAmbush(e);
     const d = Math.hypot(ax - e.x, ay - e.y), ta = Math.atan2(ay - e.y, ax - e.x);
     const prof = ENEMY_COMBAT[e.type] || ENEMY_COMBAT.destroyer;
@@ -20971,7 +21021,7 @@ function enemyShoot(e, wType, ax, ay, why) {
         const sp = shots > 1 ? (s - (shots - 1) / 2) * KINETIC_SPREAD * shipFx(e).spread : 0, a = ta + sp;
         const tgX = e.x + Math.cos(a) * d, tgY = e.y + Math.sin(a) * d;
         let projTarget = { x: tgX, y: tgY, hp: 1 };
-        const _seeP = e.detectionTimer > 60; // 第180弾: 見えている相手 = 完全ロック (自機の lk.full と同じ)
+        const _seeP = !pointOnly && e.detectionTimer > 60; // 第180弾: 見えている相手 = 完全ロック (自機の lk.full と同じ)
         if (_seeP && wType === 'missile') projTarget = player;
         if (_seeP && wType === 'beam') {
             beamRevealsShooter(e.x, e.y, false, e);
@@ -20997,7 +21047,7 @@ function enemyShoot(e, wType, ax, ay, why) {
         pr.owner = e; pr._arm = !!e._armUnseen; // 第259弾
         const m = epm(e);
         if (wType === 'kinetic') pr.dmg *= m.kinDmg * m.dmgAll;
-        else if (wType === 'missile') { pr.dmg *= m.mslDmg * m.dmgAll; pr.maxDist *= m.mslRange; pr.speed *= m.mslSpeed; pr._locked = e.detectionTimer > 60; pr.quiet = !!m.mslQuiet; pr.emp = !!m.emp; pr._turnMul = m.mslTurn; pr.seekR = m.seeker ? 1300 : 900; }
+        else if (wType === 'missile') { pr.dmg *= m.mslDmg * m.dmgAll; pr.maxDist *= m.mslRange; pr.speed *= m.mslSpeed; pr._locked = _seeP; pr.quiet = !!m.mslQuiet; pr.emp = !!m.emp; pr._turnMul = m.mslTurn; pr.seekR = m.seeker ? 1300 : 900; }
         _beamShooter = null;
         projectiles.push(pr);
     }
@@ -23711,8 +23761,40 @@ function setCombatMode(k, v) {
 (() => { // 第49弾: 戦闘バーの目標の操作
     const on = (id, f) => document.getElementById(id)?.addEventListener('click', (ev) => { ev.stopPropagation(); if (!obsOnly() && player && player.hp > 0) f(); });
     on('cb-next', () => cycleLockTarget(1)); on('cb-prev', () => cycleLockTarget(-1));
+    const button = document.getElementById('cb-reply');
+    button?.addEventListener('pointerdown', () => { button._pressedPoint = button._point; });
+    on('cb-reply', () => {
+        const point = button._pressedPoint || button._point;
+        button._pressedPoint = null;
+        // 操作中に新しい発光が届いた場合、見ていなかった地点へ注文を移さない。
+        if (!comDemo && !playReplay && !player._ptFire && !player._fireOrder && coreReply(player, point))
+            updateCombatBar();
+    });
     on('cb-clear', () => clearLockTarget()); on('cb-fire', () => issueFireOrder());
 })();
+// 目視と区別した橙の行。表示中に動いた分だけ、自艦から記録点への方位は変わる。
+function showCoreFlashRow(p) {
+    const row = document.getElementById('cb-flash');
+    if (!row) return;
+    if (row.hidden !== !p) row.hidden = !p;
+    const btn = document.getElementById('cb-reply');
+    btn._point = p;
+    if (!p) return;
+    const bearing = compassDeg(Math.atan2(p.y-player.y, p.x-player.x)) % 360;
+    const age = Math.floor((_frameCount - p.f) / 60);
+    const pos = (p.repeat ? '再発光' : '発砲光') + '  ' + String(bearing).padStart(3,'0') + '°  ' + age + '秒前';
+    const watching = player._responseF === _frameCount;
+    const label = pos + (watching ? '　機関停止・見張り中' : '　艦影なし');
+    const txt = document.getElementById('cb-light');
+    if (txt.textContent !== label) txt.textContent = label;
+    btn.hidden = !p.repeat || comDemo || playReplay;
+    if (!btn.hidden) {
+        const reason = player._ptFire || player._fireOrder ? '命令中' : coreReplyBlock(player,p);
+        btn.disabled = !!reason;
+        const caption = reason || '光点へ魚雷';
+        if (btn.textContent !== caption) btn.textContent = caption;
+    }
+}
 let _cbVis = null, _cbWhy = null;
 function updateCombatBar() {
     const bar = document.getElementById('combat-bar');
@@ -23720,7 +23802,9 @@ function updateCombatBar() {
     // 第46弾: 戦闘中なのにメニューが出なかった — 表示を player.targetEntity の有無に縛っていた。
     // 目標の有無に関わらず、敵が見えている・推定で追っている・8秒以内に被弾した、のどれかで出す
     const te = player.targetEntity, lk = te && player.hp > 0 ? playerLockInfo(te) : null;
-    let show = !!(lk && (lk.full || lk.assumed));
+    const flash = coreMode && player.hp > 0 && !lk?.full ? coreFreshFlash(player) : null;
+    let show = !!flash || !!(lk && (lk.full || lk.assumed));
+    showCoreFlashRow(flash);
     if (!show && player.hp > 0) {
         show = enemies.some(e => e.hp > 0 && !e._dying && e.type !== 'fighter' && (e.inVision || e.contactLife > 0))
             || !!(lockedSignalId && _signalAnalysis[lockedSignalId] && _signalAnalysis[lockedSignalId].fix)
@@ -25834,6 +25918,15 @@ function xoEvaluate() {
 
     const te = bestFireTarget();
     const lk = te ? playerLockInfo(te) : null;
+    // 発光は人が判断するための助言。COMの観測入力にはしない。
+    const light = !comDemo && coreFreshFlash(player);
+    if (light && !lk?.full) {
+        const trace = coreTraceHint(player);
+        const hint = light.repeat ? '光点は過去の発射地点。撃てばこちらも光る' :
+            player._responseF === _frameCount ? '発砲光の方向を監視中。艦影は未確認' :
+            '発砲光を観測。「待伏」で機関を切って見張る';
+        return { tone:'info', text:trace ? coreTraceText(trace) + '　' + hint : hint };
+    }
     // 2) 有視界で捉えた目標
     if (te && lk.full) {
         if (coreMode) {
