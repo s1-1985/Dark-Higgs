@@ -3450,3 +3450,31 @@ body.in-game #zoom-ctl #zoom-fit[aria-pressed=true]:not([hidden]) {
     padding:3px 8px; font-size:11px; color:#b2fff1; white-space:nowrap;
 }
 #combat-bar.core-watch #cb-state:empty { display:none; }
+
+/* 第267弾。光点は完全目視と同じ欄で橙色に区別。操作列を横に送っても残す。 */
+#combat-bar #cb-flash[hidden], #combat-bar #cb-reply[hidden] { display:none; }
+#combat-bar.core-watch #cb-flash:not([hidden]) {
+    grid-area:1 / 1 / 2 / -1; justify-self:start; position:sticky; left:0;
+    display:flex; align-items:center; gap:9px; padding:3px 5px 3px 8px;
+    background:rgba(21,14,5,.95); border-left:2px solid #ffbc5d;
+    color:#ffd494; font:11px var(--mono,monospace); white-space:nowrap;
+}
+#combat-bar #cb-reply {
+    border:1px solid #ffbf64; color:#201407; background:#ffca78;
+    padding:6px 9px; font-size:11px; font-weight:bold; pointer-events:auto;
+}
+#combat-bar #cb-reply:disabled { background:transparent; color:#e4b779; border-color:#916c3b; }
+
+/* 第268弾。橙の観測点と同じ位置に、推進を切った自艦の進路を水色で表示。 */
+#combat-bar #cb-coast[hidden] { display:none; }
+#combat-bar.core-watch #cb-coast:not([hidden]) {
+    grid-area:1 / 1 / 2 / -1; justify-self:start; position:sticky; left:0;
+    display:flex; align-items:center; gap:9px; padding:2px 4px 2px 8px;
+    background:rgba(1,20,26,.96); border-left:2px solid #62e7ee;
+    color:#b6f5fa; font:11px var(--mono,monospace); white-space:nowrap;
+}
+#combat-bar #cb-keep {
+    border:1px solid #62e7ee; color:#022126; background:#73e5ec;
+    padding:6px 9px; font-size:11px; font-weight:bold; pointer-events:auto;
+}
+#combat-bar #cb-keep[data-mode=restart] { background:#092e35; color:#92f7ff; }

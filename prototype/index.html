@@ -14,7 +14,7 @@
     <link rel="manifest" href="manifest.webmanifest?v=165">
     <meta name="theme-color" content="#020a06">
     <!-- ?v= は game.js/style.css を変更するたびに必ず更新する (キャッシュバスティング) -->
-    <link rel="stylesheet" href="style.css?v=20261214-n266">
+    <link rel="stylesheet" href="style.css?v=20261219-n268">
     <link
         href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Share+Tech+Mono&family=Inter:wght@300;400;600&display=swap"
         rel="stylesheet">
@@ -374,6 +374,8 @@
                 <div class="cb-grp" data-k="prio"><span class="cb-lab">優先</span><button data-v="attack" title="射角に入れて撃ち続ける">攻撃</button><button data-v="evade" title="相手の射角から外れる・近づくミサイルを横へかわす">回避</button></div>
                 <div class="cb-grp cb-target" id="cb-target"><span class="cb-lab">目標</span><span id="cb-tname">—</span><button id="cb-prev" title="前の目標 (Shift+Tab)">◀</button><button id="cb-next" title="次の目標 (Tab) — 敵艦・艦載機・推定円を順に">▶</button><button id="cb-fire" title="ロックした目標へ撃つ (推定なら推定点へ・F)">撃つ</button><button id="cb-clear" title="ロック解除 (自動で最寄りを狙う)">解除</button></div>
                 <span id="cb-state"></span>
+                <div id="cb-coast" hidden><span id="cb-course"></span><button id="cb-keep" title="惰性航行のまま機関の停止を維持する、または再点火する">停止を維持</button></div>
+                <div id="cb-flash" hidden><span id="cb-light"></span><button id="cb-reply" hidden title="艦影は未確認。最後の発光点に魚雷を1発撃つ">光点へ魚雷</button></div>
             </div>
             <!-- 第36弾: GENの詳細設定 (MT) — 各ゲイン0〜200%・合計の上限なし -->
             <div id="mt-panel" class="hidden">
@@ -935,7 +937,7 @@
     <div id="speed-picker" role="group" aria-label="倍速を選ぶ" hidden></div>
     <script src="view3d.js?v=20261128-world1"></script>
     <script src="sprite-stack.js?v=20261127c246"></script>
-    <script src="game.js?v=20261214-n266"></script>
+    <script src="game.js?v=20261219-n268"></script>
     <script>
     // アイコンボタン ↔ hidden select の同期
     function setupIconSelect(groupId, selectId) {
