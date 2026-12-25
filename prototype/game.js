@@ -2413,7 +2413,7 @@ const RESUPPLY_R = 600, RESUPPLY_TIME = 480, COLONY_RESUPPLY_CD = 3600;
 //   自分のノード1つごとに幅を10%狭める (最大40%)。ノードは聴音局のまま。難破船は一度だけ弾と資材を拾える。S&Dは全コロニーの占有で勝ち (奪われれば負け)
 // 第24弾 (オーナー選択「コロニーを増やす」): 接触が少ない対策。近くにコロニーがあれば早く占有でき、情報 (方角→距離) が早く効く。双方が同じ所を取り合うので出会いも増える
 // 第155弾 (オーナー): マップの設定 (COM対戦の設定画面で調整)。面積 = %・個数 = 個。cloud+rock+(何もない空間)=100%
-const MAP_DEF = { cloud: 50, rock: 6, thermal: 5, storm: 4, wreck: 4, fluct: 6, colony: 5, node: 6, cache: 5, derelict: 5, convoy: 1, tempo: 0 };
+const MAP_DEF = { cloud: 50, rock: 6, thermal: 5, storm: 4, wreck: 4, fluct: 6, colony: 5, node: 6, cache: 5, derelict: 5, convoy: 1, tempo: 1 }; // 第270弾 (オーナー): 展開の既定は「早め」
 let mapCfg = Object.assign({}, MAP_DEF);
 const COLONY_COUNT = { br: 5, sd: 5 }; // 第26弾: 8→5 (倍速で試合時間を縮められるので、密集させない — オーナー)
 const COLONY_INTEL_PERIOD = 600;
@@ -2623,9 +2623,12 @@ const ENEMY_SPAWN_VAR = (typeof window !== 'undefined' && window.__spawnVar) || 
 // 第269弾: 試合の展開 (マップの設定・自機も敵も同じ)。「じっくり」は従来の値。開始の距離 min〜min+var と、艦の移動の速さの倍率
 const TEMPO = [
     { jp: 'じっくり', sub: '開始 28〜38km', min: ENEMY_SPAWN_MIN, var: ENEMY_SPAWN_VAR, spd: 1 },
-    { jp: '早め', sub: '開始 18〜22km・移動1.8倍', min: 18000, var: 4000, spd: 1.8 }, // 速さは第256弾のコア試作と同じ倍率。ミサイルの速さと旋回・回避の基準も同じ倍率にして、艦と弾の関係は変えない
+    { jp: '早め', sub: '開始 18〜22km・移動1.8倍', min: (typeof window !== 'undefined' && window.__spawnMin) || 18000, var: (typeof window !== 'undefined' && window.__spawnVar) || 4000, spd: 1.8 }, // 速さは第256弾のコア試作と同じ倍率。ミサイルの速さと旋回・回避の基準も同じ倍率にして、艦と弾の関係は変えない
 ];
 function matchTempo() { return (!coreMode && TEMPO[mapCfg.tempo]) || TEMPO[0]; }
+// 第270弾: 艦の速さ (shipCruiseSpeed) を通らない固定の速さにも同じ倍率を掛ける — 敵の追跡・収集・忍び足、ドローンと突撃艇。
+//   軌道の形を変えないため 旋回は×k・加速は×k²・段階の時間は÷k。「じっくり」とコア試作は k=1 で従来と同じ値
+function tempoK() { return matchTempo().spd; }
 
 // ═══════════════════════════════════════════════════════════════
 // ゲーム性進化 第2弾「音と決断」(2026-07-03):
@@ -5984,7 +5987,7 @@ class Ship {
                 if (dDist > 200) {
                     const ta = Math.atan2(decoyPosY - this.y, decoyPosX - this.x);
                     const _ms = this._maxSpeeds();
-                    this._moveHeading(ta, Math.min(0.8 * MOVE_SPEED_MULT, _ms ? _ms.cruise : 99)); // 第22弾: 慣性つき
+                    this._moveHeading(ta, Math.min(0.8 * MOVE_SPEED_MULT * tempoK(), _ms ? _ms.cruise : 99)); // 第22弾: 慣性つき
                 } else this._coastIfIdle();
                 return; // 囮を追ってる間は他のAIをスキップ
             }
@@ -6435,7 +6438,7 @@ class Ship {
                 const prof = ENEMY_COMBAT[this.type] || ENEMY_COMBAT.destroyer;
                 const pers = this.personality || { aggression: 0.5, stealth: 0.3, greed: 0.4, caution: 0.4 };
                 const fireRange = 725 * prof.rangeMult; // 第39弾: セクター補正は撤去
-                this.speed = 0.98 * prof.speedMult * (this.upgSpeed || 1) * this.terrainSpeedMult() * gameSpeedFactor * MOVE_SPEED_MULT; // 艦載機の速さ (戦艦は _maxSpeeds)
+                this.speed = 0.98 * prof.speedMult * (this.upgSpeed || 1) * this.terrainSpeedMult() * gameSpeedFactor * MOVE_SPEED_MULT * tempoK(); // 艦載機の速さ (戦艦は _maxSpeeds)
 
                 // センサー制約型照準: 実プレイヤーではなく「最終既知位置」へ撃つ。
                 // 接触が新しいほど速度ぶんリード外挿、喪失するほど古い点で凍結 → 移動/沈黙で外れる。
@@ -6727,7 +6730,7 @@ class Ship {
                     firePingFromEnemy(this);
                     comThinkEvent('e', '接触が薄い (確信' + _pct(this._B.fresh) + ') → 探信を打つ (位置を晒すが正確な位置が取れる)', 'e' + this.uid);
                 }
-                this.speed = 0.86 * _huntProf.speedMult * (this.upgSpeed || 1) * this.terrainSpeedMult() * gameSpeedFactor * MOVE_SPEED_MULT;
+                this.speed = 0.86 * _huntProf.speedMult * (this.upgSpeed || 1) * this.terrainSpeedMult() * gameSpeedFactor * MOVE_SPEED_MULT * tempoK();
                 if (this.huntTimer > 0) this.huntTimer--;
                 // 第66弾 (オーナー「指向性ソナーを当てても、ソナーの反応が消えるとこちらに向かってこない」): 探信を聞いて hunting になっても行き先 (huntTarget) が無く、何もせず潜伏へ戻っていた
                 //   → 最後に掴んだ位置 (playerLastKnownPos) を行き先にし、着いたら (まだ追跡の時間が残っていれば) その周りの隠れ場所を順に探す
@@ -6750,7 +6753,7 @@ class Ship {
 
             } else if (this.aiState === 'gathering') {
                 this.lurking = false;
-                this.speed = 0.75 * this.terrainSpeedMult() * gameSpeedFactor * MOVE_SPEED_MULT;
+                this.speed = 0.75 * this.terrainSpeedMult() * gameSpeedFactor * MOVE_SPEED_MULT * tempoK();
                 // 最寄りノード探索 (第16弾: 自分のものでないノードを制圧しに行く)
                 if (!this.gatherTarget || this.gatherTarget.owner === 'enemy') {
                     let closest = null, closestDist = Infinity;
@@ -6786,7 +6789,7 @@ class Ship {
                 // 司令部情報(開戦時の概位置)へ向かう哨戒中も、残り香を追う時と同じ忍び足の速度
                 const _stalking = _hasScent || !!this._B.intel || !!this._roam;
                 if (_hasScent) this._lastScentF = _frameCount;
-                this.speed = (_stalking ? ENEMY_STALK_SPEED * (0.6 + _pers.aggression * 0.6) * (1 - _pers.stealth * 0.4) : 0.08) * MOVE_SPEED_MULT;
+                this.speed = (_stalking ? ENEMY_STALK_SPEED * (0.6 + _pers.aggression * 0.6) * (1 - _pers.stealth * 0.4) : 0.08) * MOVE_SPEED_MULT * tempoK();
                 if (this._roam && this._roam !== 'convoy' && !_hasScent) this.speed = 9; // 第115弾: 取りに行く/哨戒/戦略の移動は 自機COMと同じ「巡航(隠密0.5以上は潜航)」で走る (旧: 忍び足の速さ×攻撃性・隠密性で、攻撃性0.5の敵は巡航の7割しか出ず、ノードを取る回数が自機COMの半分だった)。実際の速さは下の min(.., 巡航/潜航)
                 if (this._roam === 'convoy' && convoys.some(c => c.sid === this._cvT)) this.speed = Math.max(this.speed, CONVOY_SPEED * 1.6); // 第34弾: 輸送船に追いつける速さ (忍び足0.75u/fでは追いつけなかった)
                 const activeNodes = resourceNodes.filter(n => n.owner !== 'enemy');
@@ -6940,7 +6943,7 @@ class Ship {
             const _eSw = !_isF && this._engSwT > 0; // 第42弾: 敵もエンジンの切替中は推力ゼロ・EMが漏れる (自艦と同じ)
             const _sg = shipSignals(this, { cls: _isF ? '' : ENEMY_CLASS[this.type],
                 engine: _isF ? 'thermonuclear' : (this.engine || 'thermonuclear'), engineOn: !_eSw && this._driftF !== _frameCount && !this._hiding, engSwitch: _eSw,
-                thrust: _thrusting ? (_isF ? Math.min(1, 0.04 + spd / Math.max(0.1, gameSpeedFactor) / ENEMY_FTR_SPEED) : thrustFrac(spd, ENEMY_CLASS[this.type] || 'assault')) : 0,
+                thrust: _thrusting ? (_isF ? Math.min(1, 0.04 + spd / Math.max(0.1, gameSpeedFactor) / (ENEMY_FTR_SPEED * tempoK())) : thrustFrac(spd, ENEMY_CLASS[this.type] || 'assault')) : 0,
                 alloc: _isF ? { sensors: 0, ai: 0 } : { sensors: _al.sensors / 100, ai: _al.ai / 100 },
                 quiet: !!this._hiding || !!this._quietRun || coreSlipping(this), still: !!this._hiding || this._driftF >= _frameCount - 2, ff: _ff, ft: this._fireFlashType, launch: _lf,
                 charge: this._eCharge > 0 ? _em.chargeLeak : 0, beamCool: this._bReload > 0, mslReload: this._mReload > 0,
@@ -11684,7 +11687,7 @@ function boarderOrder(kind, x, y, no) {
 }
 // 艦首の向きにだけ進む (旋回と加速に上限) — 自機のドローン・敵の艦載機の両方に使う
 function _boardFly(o, tx, ty, vT, turn, acc) {
-    const want = Math.atan2(ty - o.y, tx - o.x), da = _angDiff(want, o.angle || 0);
+    const _k = tempoK(), want = Math.atan2(ty - o.y, tx - o.x), da = _angDiff(want, o.angle || 0); turn *= _k; acc *= _k * _k; // 第270弾
     o.angle = (o.angle || 0) + Math.max(-turn, Math.min(turn, da));
     o.v = (o.v || 0) + Math.max(-acc, Math.min(acc, vT - (o.v || 0)));
     o.x += Math.cos(o.angle) * o.v * gameSpeedFactor; o.y += Math.sin(o.angle) * o.v * gameSpeedFactor;
@@ -11695,7 +11698,7 @@ function _boardFollow(o, M, no) {
     const gx = M.x + Math.cos(h) * rr, gy = M.y + Math.sin(h) * rr, dd = Math.hypot(gx - o.x, gy - o.y);
     const ms = M === player ? (player.currentSpeed || 0) : (M._spd || M.currentSpeed || 0);
     if (dd < 30) { o.v = (o.v || 0) * 0.9; o.angle += Math.max(-0.04, Math.min(0.04, _angDiff(M.angle || 0, o.angle || 0))); o.x += Math.cos(o.angle) * o.v; o.y += Math.sin(o.angle) * o.v; }
-    else _boardFly(o, gx, gy, Math.min(BOARD_SPEED * 1.3, dd / 40 + ms), 0.08, 0.1);
+    else _boardFly(o, gx, gy, Math.min(BOARD_SPEED * 1.3 * tempoK(), dd / 40 * tempoK() + ms), 0.08, 0.1);
 }
 function _boardNearShip(o, list) { let b = null, bd = BOARD_SENSE_R; for (const e of list) { if (!e || e.hp <= 0 || e._dying || e._board) continue; const d = Math.hypot(e.x - o.x, e.y - o.y); if (d < bd) { bd = d; b = e; } } return b; }
 // 自機の強襲突撃艇 (Drone 'boarder')
@@ -11740,14 +11743,14 @@ function boarderStepE(f) {
         else if (M._sa) { const te = trackEstimate(M._sa, 0); if (te && te.r > 0 && te.r < 4000) { o.x = te.x; o.y = te.y; } }
     }
     if (player && player.hp > 0 && !player._dying && !player._board && Math.hypot(player.x - f.x, player.y - f.y) < BOARD_SENSE_R) {
-        _boardFly(f, player.x, player.y, BOARD_SPEED * (epm(M).bdSpeed || 1) * 1.15, 0.09, 0.1);
+        _boardFly(f, player.x, player.y, BOARD_SPEED * tempoK() * (epm(M).bdSpeed || 1) * 1.15, 0.09, 0.1);
         if (Math.hypot(player.x - f.x, player.y - f.y) < BOARD_LATCH_R) boardStart('e', f, player);
         return;
     }
     const dd = Math.hypot(o.x - f.x, o.y - f.y);
-    if (dd > 260 && !f._srch) { _boardFly(f, o.x, o.y, BOARD_SPEED * (epm(M).bdSpeed || 1), 0.06, 0.06); return; }
+    if (dd > 260 && !f._srch) { _boardFly(f, o.x, o.y, BOARD_SPEED * tempoK() * (epm(M).bdSpeed || 1), 0.06, 0.06); return; }
     f._srch = (f._srch || 0) + gameSpeedFactor;
-    const a = Math.atan2(f.y - o.y, f.x - o.x) + 0.45; _boardFly(f, o.x + Math.cos(a) * 600, o.y + Math.sin(a) * 600, BOARD_SPEED * 0.7, 0.06, 0.06);
+    const a = Math.atan2(f.y - o.y, f.x - o.x) + 0.45; _boardFly(f, o.x + Math.cos(a) * 600, o.y + Math.sin(a) * 600, BOARD_SPEED * tempoK() * 0.7, 0.06, 0.06);
     if (f._srch > BOARD_SEARCH_F) { f._bo = null; f._srch = 0; comThinkEvent('e', '強襲突撃艇: 推定位置に相手は居なかった → 母艦へ戻す', 'e' + M.uid); }
 }
 // 取り付いた — 強襲を始める (突撃艇は相手の船体に張り付き、強襲ドローンを艦内へ送る)
@@ -11949,7 +11952,7 @@ function boardPDStep() {
         const hitAgo = isP ? (playerHitLog.length ? now - playerHitLog[playerHitLog.length - 1].f : 1e9) : (D._lastHitF ? now - D._lastHitF : 1e9);
         const busy = now - (D._lastFireF ?? -1e9) < BOARD_PD_BUSY_F || hitAgo < BOARD_PD_BUSY_F;
         const k = (1 / (1 + 1.4 * Math.min(3, drn))) * (busy ? BOARD_PD_BUSY_K : 1) * (D._daze > 0 ? 0.6 : 1) * ((pm.pdRange || 450) > 450 ? 1.4 : 1); // 迎撃管制(CIWS)の部品は×1.4
-        best.hp -= BOARD_PD_DPS * k * gameSpeedFactor; best._pdHitF = now;
+        best.hp -= BOARD_PD_DPS * tempoK() * k * gameSpeedFactor; best._pdHitF = now;
         if ((now + (best._id || best.uid || 0)) % 5 === 0) effects.push({ x: D.x, y: D.y, x2: best.x + (Math.random() - 0.5) * 40, y2: best.y + (Math.random() - 0.5) * 40, a: 0.85, c: isP ? '#ffe08a' : '#ff9a50', type: 'pdtracer', life: 8 });
         if (best.hp <= 0) {
             createHitEffect(best.x, best.y, '#ffaa33');
@@ -18692,8 +18695,8 @@ function _dfKin(t) { // 相手の針路と速さ (u/frame)
 }
 function _dfShooter(t) { return t.type === 'attack' || t.type === 'mech' || (t.type === 'fighter' && (!t._kind || t._kind === 'mech')); } // 相手が撃ち返してくる機か
 function dogfightStep(f, tgt, vkey, vMax) {
-    const S = f._df || (f._df = { st: 'intercept', t: 0, circ: 0, side: Math.random() < 0.5 ? -1 : 1, vk: 0.93 + Math.random() * 0.14 });
-    S.t++;
+    const _k = tempoK(), S = f._df || (f._df = { st: 'intercept', t: 0, circ: 0, side: Math.random() < 0.5 ? -1 : 1, vk: 0.93 + Math.random() * 0.14 });
+    S.t += _k; // 段階の時間は速さの倍率だけ早く進む (第270弾)
     const vTop = vMax * S.vk; // 機ごとに最高速が少しちがう (まったく同じ性能同士で円を描き続けないように)
     let v = f[vkey] || 0;
     const dx = tgt.x - f.x, dy = tgt.y - f.y, d = Math.hypot(dx, dy) || 1, a = Math.atan2(dy, dx), K = _dfKin(tgt);
@@ -18707,7 +18710,7 @@ function dogfightStep(f, tgt, vkey, vMax) {
     const big = tgt === player || (tgt instanceof Ship && tgt.type !== 'fighter'); // 第57弾: 相手が戦艦なら 一撃離脱の航過 (速さを落とさず直進で撃ち抜け、1100u離れてから大きく戻る)
     const shooter = !big && _dfShooter(tgt);
     // ぐるぐる検出: 近いのに撃てない時間が続いたら離脱して間合いを作り直す
-    if ((S.st === 'attack' || S.st === 'intercept') && d < 780 && !gunOK) S.circ++; else S.circ = Math.max(0, S.circ - 2);
+    if ((S.st === 'attack' || S.st === 'intercept') && d < 780 && !gunOK) S.circ += _k; else S.circ = Math.max(0, S.circ - 2 * _k);
     const enter = (st) => { S.st = st; S.t = 0; if (st === 'extend') S.extA = f.angle + S.side * 0.15; }; // 離脱の針路は入る時に1回だけ決める (毎フレーム「今の向き+定数」を狙うと旋回の上限に張り付き、半径200uの円を描き続けていた)
     if (S.circ > DF_CIRC_T) { S.side = -S.side; S.circ = 0; enter('extend'); }
     // 状態の切替
@@ -18738,7 +18741,7 @@ function dogfightStep(f, tgt, vkey, vMax) {
     } else if (S.st === 'attack') {       // 近づいたら後ろ寄り (ラグ) → 撃つ時だけ機首を向ける。追い越さないよう相手の速さに合わせる
         const lagA = Math.atan2(tgt.y - Math.sin(K.h) * 160 - f.y, tgt.x - Math.cos(K.h) * 160 - f.x);
         wantA = gunOK || d > 600 ? aimA : lagA;
-        vT = d > 600 ? vTop : Math.max(vMax * DF_VMIN, Math.min(vTop, K.s * 1.1 + 0.4));
+        vT = d > 600 ? vTop : Math.max(vMax * DF_VMIN, Math.min(vTop, K.s * 1.1 + 0.4 * _k));
     } else if (S.st === 'extend') {       // 離脱 (ブーム&ズーム): ほぼまっすぐ・全速・少し横へ
         wantA = S.extA ?? f.angle; vT = vTop; tf = 0.45;
     } else if (big && S.st === 'turnback') { // 戦艦へ戻る: 大きく回って別の角度 (側面〜後ろ) から入る
@@ -18750,10 +18753,10 @@ function dogfightStep(f, tgt, vkey, vMax) {
         wantA = back + S.side * Math.PI / 2; vT = vTop * 0.9; tf = 1.15;
     }
     // 旋回: 遅いほど小回り・速いほど大回り。強く曲がると速さが落ちる (エネルギー)
-    const turnMax = FTR_TURN * (1.3 - 0.6 * Math.min(1, v / vMax)) * tf;
+    const turnMax = FTR_TURN * _k * (1.3 - 0.6 * Math.min(1, v / vMax)) * tf;
     const da = _angDiff(wantA, f.angle), turn = Math.max(-turnMax, Math.min(turnMax, da));
     f.angle += turn;
-    v += Math.max(-0.15, Math.min(FTR_ACC, vT - v));
+    v += Math.max(-0.15 * _k * _k, Math.min(FTR_ACC * _k * _k, vT - v));
     v -= DF_BLEED * vMax * Math.abs(turn) / (FTR_TURN * 1.3);
     v = Math.max(vMax * DF_VMIN, Math.min(vTop * 1.02, v));
     f[vkey] = v;
@@ -18785,7 +18788,7 @@ class Drone {
         this._q = 1; this._seen = null; this._visPts = null; this._order = droneOrders[type] || null;
         this.fireCD = 0;
         this._meleeCD = 0;
-        this.speed = type === 'attack' ? 4.4 : type === 'scout' ? 3.4 : type === 'mech' ? 3.0 : type === 'boarder' ? BOARD_SPEED * (PM.bdSpeed || 1) : 0; // 第36弾: Tech 2.2→3.0
+        this.speed = (type === 'attack' ? 4.4 : type === 'scout' ? 3.4 : type === 'mech' ? 3.0 : type === 'boarder' ? BOARD_SPEED * (PM.bdSpeed || 1) : 0) * tempoK(); // 第36弾: Tech 2.2→3.0
         if (type === 'decoy') { this.vx = Math.cos(this.angle) * 5; this.vy = Math.sin(this.angle) * 5; }
         this._scanCD = 0; // buoy/higgs用スキャンタイマー
         this.v = this.speed * 0.6; this.msl = type === 'mech' ? TECH_MSL_MAX : 0; this._pingCD = 0; this._saberCD = 0; this._mslCD = 0; this._dash = 0; this._backT = 0; this._slash = 0; // 第36弾
@@ -18911,7 +18914,7 @@ class Drone {
     }
     // 戦闘機 (第54弾: 実際の空中戦の動きに作り直し — `dogfightStep`。接近→攻撃(後ろ寄りで追い越さない)→離脱(ブーム&ズーム)→回り込み・狙われたらブレイク旋回)
     _fighterStep(tgt, o, ax, ay) {
-        const vMax = this.speed, turn = FTR_TURN, acc = FTR_ACC;
+        const _k = tempoK(), vMax = this.speed, turn = FTR_TURN * _k, acc = FTR_ACC * _k * _k;
         if (tgt) {
             const r = dogfightStep(this, tgt, 'v', vMax);
             this._st = r.st;
@@ -18929,7 +18932,7 @@ class Drone {
     }
     // 哨戒機: 機首の向きにだけ進む。指示点の周りか、自艦の前方を大きく周回
     _scoutStep(o, ax, ay) {
-        const vMax = this.speed, turn = SCOUT_TURN, acc = 0.06;
+        const _k = tempoK(), vMax = this.speed, turn = SCOUT_TURN * _k, acc = 0.06 * _k * _k;
         let cx = ax, cy = ay, R = o ? DRONE_PATROL_R * 1.5 : SCOUT_ESCORT_R;
         if (!o && player) { const h = player.angle || 0; cx = player.x + Math.cos(h) * SCOUT_ESCORT_R * 0.8; cy = player.y + Math.sin(h) * SCOUT_ESCORT_R * 0.8; }
         const p = this._orbitPt(cx, cy, R, 1);
@@ -18942,20 +18945,21 @@ class Drone {
         if (this._mslCD > 0) this._mslCD--;
         if (this._saberCD > 0) this._saberCD--;
         if (this._slash > 0) this._slash--;
+        const _k = tempoK(), _tt = TECH_TURN * _k;
         let gx, gy, vmax = this.speed;
         if (tgt) {
             const d = Math.hypot(tgt.x - this.x, tgt.y - this.y), a = Math.atan2(tgt.y - this.y, tgt.x - this.x);
             const da = _angDiff(a, this.angle);
-            this.angle += Math.max(-TECH_TURN, Math.min(TECH_TURN, da));
+            this.angle += Math.max(-_tt, Math.min(_tt, da));
             const facing = Math.abs(da) < 0.35;
             if (this._dash > 0) {
                 // 踏み込み: サーベルを抜いて一直線に詰める
                 this._dash--;
                 if (this._dash <= 0) this._saberCD = TECH_SABER_RETRY; // 届かなかった — 少し間を置いてから
-                gx = tgt.x + Math.cos(tgt.angle || 0) * (tgt.currentSpeed || 0) * 20; gy = tgt.y + Math.sin(tgt.angle || 0) * (tgt.currentSpeed || 0) * 20; vmax = TECH_DASH_V;
+                gx = tgt.x + Math.cos(tgt.angle || 0) * (tgt.currentSpeed || 0) * 20; gy = tgt.y + Math.sin(tgt.angle || 0) * (tgt.currentSpeed || 0) * 20; vmax = TECH_DASH_V * _k;
                 if (d < TECH_SABER_R && tgt.hp > 0 && !tgt._ghost) {
                     this._dash = 0; this._saberCD = TECH_SABER_CD; this._slash = 24; this._slashA = a; this._saberN--;
-                    this._backT = 70;
+                    this._backT = Math.round(70 / _k);
                     techSaberHit(this, tgt);
                 }
             } else if (this._backT > 0) {
@@ -18969,7 +18973,7 @@ class Drone {
                 // 2026-11-11 (オーナー「Techがミサイルを撃っている様子がない」): 旧は接近の途中で1発撃つだけで、すぐ小銃の距離 (650u) まで寄っていた → ミサイルが残っている間は 1500u の間合いを保って撃ち切ってから詰める
                 const want = (this.msl || 0) > 0 && !this._rtb ? 1500 : TECH_KEEP_D, ra = a + Math.PI + this._side * 0.5;
                 gx = tgt.x + Math.cos(ra) * want; gy = tgt.y + Math.sin(ra) * want;
-                if (this._saberCD <= 0 && this._saberN > 0 && d < TECH_DASH_START && ((this.msl || 0) <= 0 || d < 700) && tgt.hp > 0 && !tgt._ghost) { this._dash = 90; }
+                if (this._saberCD <= 0 && this._saberN > 0 && d < TECH_DASH_START && ((this.msl || 0) <= 0 || d < 700) && tgt.hp > 0 && !tgt._ghost) { this._dash = Math.round(90 / _k); }
             }
             // 射撃 (艦首が向いている時だけ)
             if (facing && tgt.hp > 0 && this._dash <= 0 && !tgt._ghost) {
@@ -18994,14 +18998,14 @@ class Drone {
                 gx = player.x + Math.cos(h) * rr; gy = player.y + Math.sin(h) * rr;
             } else { gx = this.x; gy = this.y; }
             const ma = Math.atan2(gy - this.y, gx - this.x);
-            if (Math.hypot(gx - this.x, gy - this.y) > 40) { const da = _angDiff(ma, this.angle); this.angle += Math.max(-TECH_TURN, Math.min(TECH_TURN, da)); }
+            if (Math.hypot(gx - this.x, gy - this.y) > 40) { const da = _angDiff(ma, this.angle); this.angle += Math.max(-_tt, Math.min(_tt, da)); }
         }
         // ミサイルは自艦の近く (1500u) でゆっくり補充 (30秒に1発・最大4)
         // 推進: 目標点へ向かう速度に慣性で寄せる (止まる時も滑らかに減速)
         const dx = gx - this.x, dy = gy - this.y, dd = Math.hypot(dx, dy);
-        const sp = this._dash > 0 ? vmax : Math.min(vmax, dd / 30);
+        const sp = this._dash > 0 ? vmax : Math.min(vmax, dd / 30 * _k);
         const wx = dd > 1 ? dx / dd * sp : 0, wy = dd > 1 ? dy / dd * sp : 0;
-        const accel = this._dash > 0 ? TECH_ACC * 5 : TECH_ACC;
+        const accel = (this._dash > 0 ? TECH_ACC * 5 : TECH_ACC) * _k * _k;
         const ddx = wx - this.vx, ddy = wy - this.vy, dl = Math.hypot(ddx, ddy);
         if (dl > accel) { this.vx += ddx / dl * accel; this.vy += ddy / dl * accel; } else { this.vx = wx; this.vy = wy; }
         this.x += this.vx; this.y += this.vy;
@@ -19564,14 +19568,15 @@ function enemyFighterStep(f) {
     } else { tgt = f._seeT && f._seeT.hp > 0 ? f._seeT : null; if (tgt) td = Math.hypot(tgt.x - f.x, tgt.y - f.y); }
     if (!_rtbF) { tgt = enemyDroneTargetPolicy(f, tgt, f._home && f._home.hp > 0 ? f._home : carrier); if (tgt) td = Math.hypot(tgt.x - f.x, tgt.y - f.y); }
     if (_rtbF) { tgt = null; if (carrier && Math.hypot(carrier.x - f.x, carrier.y - f.y) < DRONE_RESUP_R) { if (!enemyResupTick(f, 'attack') && f._ammo > 0) f._rtbBlock = _frameCount + 3600; if (carrier.type === 'carrier') { const mx = DRONE_SPEC.attack.hp; if (f.hp > 0 && f.hp < mx) f.hp = Math.min(mx, f.hp + mx / (DRONE_REPAIR_SEC.attack * 60)); } } }
+    const _k = tempoK();
     const fly = (tx, ty, vT, turn) => {
         const da = _angDiff(Math.atan2(ty - f.y, tx - f.x), f.angle);
         f.angle += Math.max(-turn, Math.min(turn, da));
-        f._v += Math.max(-FTR_ACC, Math.min(FTR_ACC, vT - f._v));
+        f._v += Math.max(-FTR_ACC * _k * _k, Math.min(FTR_ACC * _k * _k, vT - f._v));
         f.x += Math.cos(f.angle) * f._v; f.y += Math.sin(f.angle) * f._v;
         return da;
     };
-    const vMax = ENEMY_FTR_SPEED;
+    const vMax = ENEMY_FTR_SPEED * _k;
     if (tgt) {
         const r = dogfightStep(f, tgt, '_v', vMax); // 第54弾: 自機の戦闘機と同じ空中戦の動き
         f._st = r.st;
@@ -19595,7 +19600,7 @@ function enemyFighterStep(f) {
         else { cx = f.x + Math.cos(f.angle) * 500; cy = f.y + Math.sin(f.angle) * 500; Rr = 600; }
         const a = Math.atan2(f.y - cy, f.x - cx), d = Math.hypot(f.x - cx, f.y - cy);
         const p = d > Rr * 1.6 ? { x: cx + Math.cos(a) * Rr, y: cy + Math.sin(a) * Rr } : { x: cx + Math.cos(a + 0.45) * Rr, y: cy + Math.sin(a + 0.45) * Rr };
-        fly(p.x, p.y, vMax * 0.75, FTR_TURN);
+        fly(p.x, p.y, vMax * 0.75, FTR_TURN * _k);
     }
     const _cl = clampToMapCircle(f.x, f.y, 300); f.x = _cl.x; f.y = _cl.y;
     f.speed = f._v; f.currentSpeed = f._v; f._spd = f._v; f._movedF = _frameCount; f.state = 'moving';
@@ -19716,8 +19721,9 @@ function enemyScoutStep(f) {
     const Rr = 1500, a = Math.atan2(f.y - cy, f.x - cx), d = Math.hypot(f.x - cx, f.y - cy);
     const p = d > Rr * 1.6 ? { x: cx + Math.cos(a) * Rr, y: cy + Math.sin(a) * Rr } : { x: cx + Math.cos(a + 0.45) * Rr, y: cy + Math.sin(a + 0.45) * Rr };
     const da = _angDiff(Math.atan2(p.y - f.y, p.x - f.x), f.angle);
-    f.angle += Math.max(-SCOUT_TURN, Math.min(SCOUT_TURN, da));
-    f._v += Math.max(-0.06, Math.min(0.06, (d > Rr * 1.6 ? 3.4 : 2.4) - f._v));
+    const _k = tempoK();
+    f.angle += Math.max(-SCOUT_TURN * _k, Math.min(SCOUT_TURN * _k, da));
+    f._v += Math.max(-0.06 * _k * _k, Math.min(0.06 * _k * _k, (d > Rr * 1.6 ? 3.4 : 2.4) * _k - f._v));
     f.x += Math.cos(f.angle) * f._v; f.y += Math.sin(f.angle) * f._v;
     const _cl = clampToMapCircle(f.x, f.y, 300); f.x = _cl.x; f.y = _cl.y;
     f.speed = f._v; f.currentSpeed = f._v; f._spd = f._v; f._movedF = _frameCount; f.state = 'moving';
@@ -19768,19 +19774,19 @@ function enemyTechStep(f) {
     const _emptyT = f._ammo <= 0 && (f.msl || 0) <= 0; // 第54弾: 小銃とミサイルが尽きたら戻る
     if (_emptyT) tgt = null;
     if ((_emptyT || (f._ammo <= DRONE_AMMO.mech * 0.2 && !tgt)) && Math.hypot(carrier.x - f.x, carrier.y - f.y) < DRONE_RESUP_R) { enemyResupTick(f, 'mech'); if (carrier.type === 'carrier') { const mx = DRONE_SPEC.mech.hp; if (f.hp > 0 && f.hp < mx) f.hp = Math.min(mx, f.hp + mx / (DRONE_REPAIR_SEC.mech * 60)); } }
-    let gx, gy;
-    if (_emptyT) { gx = carrier.x; gy = carrier.y; f.aiState = 'lurking'; const ma0 = Math.atan2(gy - f.y, gx - f.x); f.angle += Math.max(-TECH_TURN, Math.min(TECH_TURN, _angDiff(ma0, f.angle))); }
+    let gx, gy; const _k = tempoK(), _tt = TECH_TURN * _k;
+    if (_emptyT) { gx = carrier.x; gy = carrier.y; f.aiState = 'lurking'; const ma0 = Math.atan2(gy - f.y, gx - f.x); f.angle += Math.max(-_tt, Math.min(_tt, _angDiff(ma0, f.angle))); }
     else if (tgt) {
         const d = Math.hypot(tgt.x - f.x, tgt.y - f.y), a = Math.atan2(tgt.y - f.y, tgt.x - f.x);
-        f.angle += Math.max(-TECH_TURN, Math.min(TECH_TURN, _angDiff(a, f.angle)));
+        f.angle += Math.max(-_tt, Math.min(_tt, _angDiff(a, f.angle)));
         // 間合い: 小銃の射程 (1000u) の内側 (TECH_KEEP_D 650u) を保つ
         const k = d > TECH_KEEP_D ? 1 : -0.5;
         gx = f.x + Math.cos(a) * k * 300; gy = f.y + Math.sin(a) * k * 300;
         // 第51弾: サーベル (近接の踏み込み斬り・回避できない・後ろから×1.5) とミサイル (遠距離・4発・12秒ごと) — 自機のTechと同じ値
         if (f._saberCD > 0) f._saberCD--; if (f._mslCD > 0) f._mslCD--; if (f._slash > 0) f._slash--;
         if (f.msl === undefined) f.msl = TECH_MSL_MAX;
-        if (f._dash > 0) { f._dash--; const dv = TECH_DASH_V; f._vx2 = Math.cos(a) * dv; f._vy2 = Math.sin(a) * dv; }
-        else if (d < TECH_DASH_START && d > TECH_SABER_R && (f._saberCD || 0) <= 0 && f._saberN > 0 && Math.abs(_angDiff(a, f.angle)) < 0.3) f._dash = 40;
+        if (f._dash > 0) { f._dash--; const dv = TECH_DASH_V * _k; f._vx2 = Math.cos(a) * dv; f._vy2 = Math.sin(a) * dv; }
+        else if (d < TECH_DASH_START && d > TECH_SABER_R && (f._saberCD || 0) <= 0 && f._saberN > 0 && Math.abs(_angDiff(a, f.angle)) < 0.3) f._dash = Math.round(40 / _k);
         if (d < TECH_SABER_R + 60 && (f._saberCD || 0) <= 0 && f._saberN > 0) {
             f._saberCD = TECH_SABER_CD; f._dash = 0; f._saberN--;
             const back = tgt === player ? Math.abs(_angDiff(Math.atan2(f.y - tgt.y, f.x - tgt.x), tgt.angle || 0)) > Math.PI * 0.55 : false;
@@ -19804,12 +19810,12 @@ function enemyTechStep(f) {
         gx = carrier.x + Math.cos(hd) * 420; gy = carrier.y + Math.sin(hd) * 420; // 護衛 (推定があればその方面の前)
         if (carrier._sendTo && _frameCount < carrier._sendTo.until) { gx = carrier._sendTo.x; gy = carrier._sendTo.y; } // 第81弾: 空母の作戦「艦載機の網」— 推定位置へ送り出す
         const ma = Math.atan2(gy - f.y, gx - f.x);
-        if (Math.hypot(gx - f.x, gy - f.y) > 40) f.angle += Math.max(-TECH_TURN, Math.min(TECH_TURN, _angDiff(ma, f.angle)));
+        if (Math.hypot(gx - f.x, gy - f.y) > 40) f.angle += Math.max(-_tt, Math.min(_tt, _angDiff(ma, f.angle)));
         f.aiState = lk ? 'hunting' : 'lurking';
     }
-    const dx = gx - f.x, dy = gy - f.y, dd = Math.hypot(dx, dy), sp = Math.min(3.0, dd / 30);
+    const dx = gx - f.x, dy = gy - f.y, dd = Math.hypot(dx, dy), sp = Math.min(3.0 * _k, dd / 30 * _k), _ta = TECH_ACC * _k * _k;
     const wx = dd > 1 ? dx / dd * sp : 0, wy = dd > 1 ? dy / dd * sp : 0, ddx = wx - f._vx2, ddy = wy - f._vy2, dl = Math.hypot(ddx, ddy);
-    if (dl > TECH_ACC) { f._vx2 += ddx / dl * TECH_ACC; f._vy2 += ddy / dl * TECH_ACC; } else { f._vx2 = wx; f._vy2 = wy; }
+    if (dl > _ta) { f._vx2 += ddx / dl * _ta; f._vy2 += ddy / dl * _ta; } else { f._vx2 = wx; f._vy2 = wy; }
     f.x += f._vx2; f.y += f._vy2;
     const _cl = clampToMapCircle(f.x, f.y, 300); f.x = _cl.x; f.y = _cl.y;
     const sv = Math.hypot(f._vx2, f._vy2);
@@ -20860,6 +20866,7 @@ function loadComCfg() {
     try { const c = JSON.parse(localStorage.getItem('darkEchoComDemo') || 'null'); if (c && c.pp && c.ep) { const r = Object.assign(comDefaultCfg(), c); for (const pk of ['pp', 'ep']) r[pk] = Object.assign({}, PERS_DEF, r[pk]); /* 第147弾: 新しい軸が無い古い保存は既定で埋める */ if (!r.lo || !r.lo.p || !r.lo.e) r.lo = { p: {}, e: {} }; if (!r.sk || !r.sk.p || !r.sk.e) r.sk = { p: {}, e: {} }; r.map = Object.assign({}, MAP_DEF, r.map); r.rndAll = Object.assign({ p: false, e: false }, r.rndAll); if (!r.skin) r.skin = r.swap ? { p: 'crow', e: 'helios' } : { p: 'helios', e: 'crow' }; /* 第161弾の「入れ替え」を引き継ぐ */ r.skin = Object.assign({ p: 'helios', e: 'crow' }, r.skin); delete r.swap;
         r.randExcl = Object.assign({ map: false, p: null, e: null }, r.randExcl); r.randExcl.p = Object.assign(_defRandExclSide(), r.randExcl.p); r.randExcl.e = Object.assign(_defRandExclSide(), r.randExcl.e); // 第205弾: 古い保存は既定(除外なし)で埋める
         r.personaMatch = Object.assign({ p: null, e: null }, r.personaMatch); r.personaMatch.p = Object.assign({ loadout: true, skill: true }, r.personaMatch.p); r.personaMatch.e = Object.assign({ loadout: true, skill: true }, r.personaMatch.e);
+        r.map = Object.assign({}, MAP_DEF, r.map); // 第270弾: 保存済みの設定に無い項目 (展開など) は既定で埋める
         return r; } } catch (e) {}
     return comDefaultCfg();
 }
@@ -23480,6 +23487,8 @@ function prpLaunch(R, title) {
     location.href = location.pathname + '?replay=1';
 }
 function prpPov() { if (!playReplay || playReplay.view !== 'e') return null; const e = enemies.find(q => q.type !== 'fighter' && (q.hp > 0 || q._dying)); return e || null; }
+// 展開の項目が無い記録は「早め」ができる前の試合 → 従来の「じっくり」で動かす (第270弾)
+function prpCfg(cfg) { const c = JSON.parse(JSON.stringify(cfg)); if (c.map && c.map.tempo === undefined) c.map.tempo = 0; return c; }
 function prpStart() {
     let job = null; try { job = JSON.parse(localStorage.getItem(PRP_KEY) || 'null'); } catch (err) { job = null; }
     if (!job) { prpNotice('再生する記録が見つかりませんでした。記録画面からもう一度「プレイ画面で再生」を押してください。'); return; }
@@ -23490,7 +23499,7 @@ function prpStart() {
     if (!playReplay.verOk) setTimeout(() => prpNotice('この記録はゲームの版 ' + job.ver + ' で保存されました (今は ' + ver + ')。版が違うと 動き方が変わっているため、同じ試合の進行にならないことがあります。', 12000), 1500);
     document.body.classList.add('play-replay');
     Object.assign(gameState, JSON.parse(JSON.stringify(job.gs)));
-    comCfg = JSON.parse(JSON.stringify(job.cfg));
+    comCfg = prpCfg(job.cfg);
     window.__rpSeed = job.seed;
     startComDemo();
     toggleThinkLog(true);
@@ -23512,7 +23521,7 @@ function prpStartHuman(job) {
     document.querySelectorAll('.enemy-select-btn').forEach(b => b.classList.toggle('active', b.dataset.type === H.enemy));
     gameState.mode = H.mode || gameState.mode;
     window.__rpSeed = job.seed; comDemo = false;
-    if (H.cfg) { comCfg = JSON.parse(JSON.stringify(H.cfg)); humanCfgOn = true; window._comCfgSnap = JSON.parse(JSON.stringify(H.cfg)); coreApplyCfg(); Object.assign(gameState, JSON.parse(JSON.stringify(job.gs))); } // 第161弾: 設定つきの試合の再生 / 第256弾: コア試作の記録もコア試作として動かす
+    if (H.cfg) { comCfg = prpCfg(H.cfg); humanCfgOn = true; window._comCfgSnap = prpCfg(H.cfg); coreApplyCfg(); Object.assign(gameState, JSON.parse(JSON.stringify(job.gs))); } // 第161弾: 設定つきの試合の再生 / 第256弾: コア試作の記録もコア試作として動かす
     startHumanMatch(H.ship || gameState.shipType);
     playReplay.live = true;
     toggleThinkLog(true);
