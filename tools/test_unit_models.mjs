@@ -8,6 +8,7 @@ const factions = ['helios','crow','valkyr','rustroad','sanctum','fogborn'];
 for(const faction of factions) assert.equal(specs.filter(s=>s.id.startsWith(faction+'-')).length,6);
 for (const spec of specs) {
     assert.equal(modelForSprite({ src: `https://game/assets/f2_${spec.id.replace('-', '_')}.png?v=2` }),spec);
+    assert.equal(modelForSprite({ src: `assets/webp/f2_${spec.id.replace('-', '_')}.webp?v=2` }),spec);
     assert.equal(modelForSprite({ currentSrc: `https://game/assets/f2_${spec.id.replace('-', '_')}.png#sprite`, src:'wrong.png' }),spec);
     if(spec.role==='mech') for(const pose of ['ready','fire','thrust','slash']) assert.equal(modelForSprite({src:`assets/f2_${spec.id.replace('-','_')}_${pose}.png`}),spec);
     else assert.equal(modelForSprite({src:`assets/f2_${spec.id.replace('-','_')}_fire.png`}),null);

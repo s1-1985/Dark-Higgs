@@ -517,8 +517,7 @@
             <div id="docking-menu" class="hidden">
                 <div class="dock-window">
                     <div class="dock-header">
-                        <h2>STATION SERVICES</h2>
-                        <span class="credits-info">保有クレジット: <span id="dock-credits">0</span> CR</span>
+                        <h2>ドック</h2>
                     </div>
 
                     <div class="dock-body">
@@ -536,7 +535,7 @@
 
                         <div class="service-card">
                             <h3>積み込み・補給</h3>
-                            <p>ドッキングすると積み荷は積み込み計画どおりに補充される。<span id="dock-cargo-sum"></span></p>
+                            <p>積み込み計画を変えるとその場で積み替える。コロニーの補給は弾と資材だけ (同じコロニーは5分後にまた使える)。<span id="dock-cargo-sum"></span></p>
                             <button class="btn btn-info" id="btn-dock-loadout">積み込みを変更</button>
                         </div>
 
@@ -818,18 +817,13 @@
             <!-- Game Over Overlay -->
             <div id="game-over-overlay" class="hidden">
                 <div class="game-over-box">
-                    <div class="go-title">SHIP DESTROYED</div>
-                    <div class="go-sub">艦体が限界を超え崩壊しました</div>
-                    <div class="go-stats">
-                        <div>セクター到達: <span id="go-sector">1</span></div>
-                        <div>敵撃墜数: <span id="go-kills">0</span></div>
-                        <div>残存クレジット: <span id="go-credits">0</span> CR</div>
-                        <div id="go-report" style="margin-top:6px;font-size:11px;color:#7fd8bb;line-height:1.6;"></div>
-                        <div id="go-cause"></div>
+                    <div class="go-title">敗北 <span>SHIP DESTROYED</span></div>
+                    <div id="go-cause"></div>
+                    <div id="go-report" class="cr-g"></div>
+                    <div class="go-btns">
+                        <button class="btn btn-info" id="btn-replay-go">試合の記録を見る</button>
+                        <button class="btn btn-primary" id="btn-restart">タイトルへ ▶</button>
                     </div>
-                    <div class="go-note">再起動後、クレジットの50%が引き継がれます。</div>
-                    <button class="btn btn-info" id="btn-replay-go">試合の記録を見る</button>
-                    <button class="btn btn-primary" id="btn-restart">緊急再起動 (RESTART)</button>
                 </div>
             </div>
 
@@ -841,7 +835,7 @@
                 <!-- 第172弾 (オーナー「メニューが縦長で使いづらい・進行停止で画面全面に」): 全画面・グループ分けのグリッド・開いている間は進行停止 -->
                 <div class="mm-top">
                     <div class="mm-header">COMMAND</div>
-                    <div class="mm-info"><span id="mm-sector" class="mm-row">セクター: 1</span><span id="mm-credits" class="mm-row">クレジット: 0 SCR</span><span class="mm-pause">◼ 進行停止中</span></div>
+                    <div class="mm-info"><span class="mm-pause">◼ 進行停止中</span></div>
                     <button class="btn btn-primary mm-resume" id="mm-close">▶ 再開</button>
                 </div>
                 <div class="mm-body">

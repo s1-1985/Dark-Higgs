@@ -341,9 +341,16 @@ function coreBriefShow() {
 // 第256弾: 結果を画面中央に (点数か撃沈か)
 function coreResultShow(win, how) {
     const el = _coreEl('core-result', 'core-result' + (win ? ' win' : ' lose'),
-        '<div class="cr-h">' + (win ? '勝利' : '敗北') + '</div><div class="cr-s">' + how + '</div><div class="cr-n">自 ' + coreScore.p + ' — ' + coreScore.e + ' 敵</div>');
+        '<div class="cr-h">' + (win ? '勝利' : '敗北') + '</div><div class="cr-s">' + how + '</div>' +
+        (coreMode ? '<div class="cr-n">自 ' + coreScore.p + ' — ' + coreScore.e + ' 敵</div>' : '') + '<div class="cr-g">' + resultStatsHtml() + '</div>');
     el.style.display = '';
-    setTimeout(() => { el.style.display = 'none'; }, 5000);
+    clearTimeout(coreResultShow._t); coreResultShow._t = setTimeout(() => { el.style.display = 'none'; }, 3600); // この後に試合の記録が開く
+}
+// 第269弾: 結果の要点だけ (全部の数字は作戦報告・試合の記録にある)
+function resultStatsHtml() {
+    const st = huntStats || {}, s2 = Math.max(0, Math.round((_frameCount - (st.startFrame || 0)) / 60));
+    return [['時間', Math.floor(s2 / 60) + ':' + String(s2 % 60).padStart(2, '0')], ['与ダメージ', st.dmgDealt || 0], ['被ダメージ', st.dmgTaken || 0], ['奇襲', (st.ambushes || 0) + '回']]
+        .map(r => '<div><span>' + r[0] + '</span><b>' + r[1] + '</b></div>').join('');
 }
 // 第256弾: COMの点数の理屈 (自機COMも敵も同じ関数)。点差か占有数で負けている/並んでいる間は 最寄りの自分のものでないコロニーを取りに行く
 //   勝っている (占有数が多く、このまま行けば先に勝ち点へ届く) なら null = 従来の動き (待ち伏せ・索敵で守る)
@@ -755,7 +762,7 @@ function foePrior(who, now = _frameCount) {
     if (!s0 || THEORY.win.spawn.rule !== 'mirror') return null;
     const mx = 2 * MAP_CX - s0.x, my = 2 * MAP_CY - s0.y;
     const k = Math.min(0.6, 0.6 * now / THEORY.time.gatherUntil);
-    const r = Math.min(MAP_RADIUS, THEORY.win.spawn.jitter + THEORY.win.spawn.varDist / 2 + 0.5 * now); // 0.5u/f ≈ 30u/s (攻撃型の巡航の目安)
+    const r = Math.min(MAP_RADIUS, THEORY.win.spawn.jitter + THEORY.win.spawn.varDist / 2 + 0.5 * matchTempo().spd * now); // 0.5u/f ≈ 30u/s (攻撃型の巡航の目安)
     return { x: mx + (MAP_CX - mx) * k, y: my + (MAP_CY - my) * k, r };
 }
 // 見込みの効き: 性格 (枝) で強さが変わる。攻撃的は相手を探しに行き、慎重は自分の周りを固める (0.4〜2.0)
@@ -2166,7 +2173,7 @@ const MOVE_SPEED_MULT = 1.5; // 全艦共通の移動速度倍率 (自機/敵対
 const SPEED_BASE = 2.4;
 // 艦種・機関出力(%)・ゲインから巡航速度(u/frame)を求める共通式。シグネチャの「機関負荷」もこれで正規化する
 function shipCruiseSpeed(cls, enginePct, gain) {
-    return (enginePct / 100) * gain * SPEED_BASE * (SHIP_MAX_SPEED_MULT[cls] || 1) * MOVE_SPEED_MULT * (coreMode ? CORE.speedMul : 1); // 第256弾: コア試作は速い
+    return (enginePct / 100) * gain * SPEED_BASE * (SHIP_MAX_SPEED_MULT[cls] || 1) * MOVE_SPEED_MULT * (coreMode ? CORE.speedMul : matchTempo().spd); // 第256弾: コア試作は速い
 }
 const SHIP_ACCEL_RATE = { carrier: 0.00075, assault: 0.002, stealth: 0.0065 }; // 最高速度到達まで加速率/frame。第16弾: 潜航型 0.004→0.0065 (撃って離れる初動を速く)
 const STEALTH_WAKE_MULT = 0.55; // 第16弾: 潜航型の艦体は霧に残す航跡が浅い (自機/敵の潜航型とも)
@@ -2401,7 +2408,7 @@ const RESUPPLY_R = 600, RESUPPLY_TIME = 480, COLONY_RESUPPLY_CD = 3600;
 //   自分のノード1つごとに幅を10%狭める (最大40%)。ノードは聴音局のまま。難破船は一度だけ弾と資材を拾える。S&Dは全コロニーの占有で勝ち (奪われれば負け)
 // 第24弾 (オーナー選択「コロニーを増やす」): 接触が少ない対策。近くにコロニーがあれば早く占有でき、情報 (方角→距離) が早く効く。双方が同じ所を取り合うので出会いも増える
 // 第155弾 (オーナー): マップの設定 (COM対戦の設定画面で調整)。面積 = %・個数 = 個。cloud+rock+(何もない空間)=100%
-const MAP_DEF = { cloud: 50, rock: 6, thermal: 5, storm: 4, wreck: 4, fluct: 6, colony: 5, node: 6, cache: 5, derelict: 5, convoy: 1 };
+const MAP_DEF = { cloud: 50, rock: 6, thermal: 5, storm: 4, wreck: 4, fluct: 6, colony: 5, node: 6, cache: 5, derelict: 5, convoy: 1, tempo: 0 };
 let mapCfg = Object.assign({}, MAP_DEF);
 const COLONY_COUNT = { br: 5, sd: 5 }; // 第26弾: 8→5 (倍速で試合時間を縮められるので、密集させない — オーナー)
 const COLONY_INTEL_PERIOD = 600;
@@ -2608,6 +2615,12 @@ const SURGE_WAKE_MULT    = 2.2;    // サージ中の移動ウェイク増幅 (�
 // 敵スポーン距離: パッシブ探知圏(11000)のすぐ外 → 接敵まで数分の空白を1〜2分に短縮
 const ENEMY_SPAWN_MIN = (typeof window !== 'undefined' && window.__spawnMin) || 28000; // 検証用: window.__spawnMin で開始位置の距離を変える
 const ENEMY_SPAWN_VAR = (typeof window !== 'undefined' && window.__spawnVar) || 10000;
+// 第269弾: 試合の展開 (マップの設定・自機も敵も同じ)。「じっくり」は従来の値。開始の距離 min〜min+var と、艦の移動の速さの倍率
+const TEMPO = [
+    { jp: 'じっくり', sub: '開始 28〜38km', min: ENEMY_SPAWN_MIN, var: ENEMY_SPAWN_VAR, spd: 1 },
+    { jp: '早め', sub: '開始 18〜22km・移動1.8倍', min: 18000, var: 4000, spd: 1.8 }, // 速さは第256弾のコア試作と同じ倍率。ミサイルの速さと旋回・回避の基準も同じ倍率にして、艦と弾の関係は変えない
+];
+function matchTempo() { return (!coreMode && TEMPO[mapCfg.tempo]) || TEMPO[0]; }
 
 // ═══════════════════════════════════════════════════════════════
 // ゲーム性進化 第2弾「音と決断」(2026-07-03):
@@ -4303,7 +4316,7 @@ function shipSpeedNow(t) {
 }
 // 弾が当たった時に避けられる確率 (速いほど避ける)。ビームは光速なので避けられない
 function evadeChance(type, t, shooter) {
-    const f = (t !== player && !(t && t.gen !== undefined && t.type !== 'fighter')) ? 0 : Math.min(1, shipSpeedNow(t) / EVADE_SPEED_REF); // 第74弾: ドローン (戦闘機・Tech・哨戒機・砲台…) は速さで弾を避けない (旧: Tech/哨戒機は速さで実弾を約60%避けた＝戦艦の実弾がTechに全然当たらなかった) // 第57弾: 戦闘機は速さで弾を避けない (旧: 約60%避け、小さな円を回って戦艦の実弾がほとんど当たらなかった)
+    const f = (t !== player && !(t && t.gen !== undefined && t.type !== 'fighter')) ? 0 : Math.min(1, shipSpeedNow(t) / (EVADE_SPEED_REF * matchTempo().spd)); // 第74弾: ドローン (戦闘機・Tech・哨戒機・砲台…) は速さで弾を避けない (旧: Tech/哨戒機は速さで実弾を約60%避けた＝戦艦の実弾がTechに全然当たらなかった) // 第57弾: 戦闘機は速さで弾を避けない (旧: 約60%避け、小さな円を回って戦艦の実弾がほとんど当たらなかった)
     const base = type === 'kinetic' ? EVADE_K_BASE + EVADE_K_SPD * f : type === 'missile' ? EVADE_M_BASE + EVADE_M_SPD * f : 0;
     const _pd = shooter ? (shooter === player ? (typeof _permDebP !== 'undefined' ? _permDebP : null) : shooter._permDeb) : null, _xm = _pd ? 1 - _pd.hit : 0; // 第197弾: 強襲で火器管制室を壊された艦は外しやすい (撃った側の命中率が下がる)
     if (!base) return _xm;
@@ -4529,7 +4542,7 @@ class Projectile {
         } else if (type === 'missile') {
             // §3-10 ミサイル2タイプ: homing=熱源誘導 / smart=AI追跡(EM強・デコイ耐性・大閃光)
             this.missileMode = isPlayer ? missileMode : 'homing';
-            this.speed = (this.missileMode === 'smart' ? 7.5 : 6) * (isPlayer ? PM.mslSpeed : 1); // 第32弾: 静音推進
+            this.speed = (this.missileMode === 'smart' ? 7.5 : 6) * matchTempo().spd * (isPlayer ? PM.mslSpeed : 1); // 第32弾: 静音推進
             // 追尾で航路が伸びるぶん飛距離は射程より長め (smartは燃焼時間が長い)
             this.maxDist = WEAPON_RANGE.missile * (this.missileMode === 'smart' ? 1.7 : 1.35) * _wRange * (isPlayer ? PM.mslRange : 1);
             this.dmg = (this.missileMode === 'smart' ? MISSILE_SMART_DMG : MISSILE_DMG) * dmgScale * (isPlayer ? PM.mslDmg * PM.dmgAll : 1); // 第20弾: 55/70→350/400 (攻撃型を10発前後)。第32弾: 部品
@@ -4695,7 +4708,7 @@ class Projectile {
             }
             // 第17弾: 閃光弾で誘導を失ったミサイルは直進するだけ
             const _gjam = this.isPlayer ? (player && player._guideJam > 0) : enemies.some(q => q._guideJam > 0); // 第196弾: 誘導妨害 — 撃った側が妨害されているミサイルは直進
-            const _missileTurn = (this._blind || _gjam) ? 0 : 0.05 * (this._turnMul || 1) * (1 - getStormIntensity(this.x, this.y) * STORM_MISSILE_DEGRADE) * _jamMissileFactor; // 第60弾: 高追尾型
+            const _missileTurn = (this._blind || _gjam) ? 0 : 0.05 * matchTempo().spd * (this._turnMul || 1) * (1 - getStormIntensity(this.x, this.y) * STORM_MISSILE_DEGRADE) * _jamMissileFactor; // 第60弾: 高追尾型
             this.angle += diff * _missileTurn;
             // ミサイル接近警報: 敵ミサイルの推進波を探知。
             // 警告が出ることでデコイ射出/ジャミング/回避機動が「反応する道具」になる。
@@ -8146,7 +8159,7 @@ function generateSector() {
     // 第98弾 (オーナー「自機と敵で条件を分けない」): 開始位置も同じ決め方 — 中心をはさんで反対側に、双方とも同じ関数 (findHidingSpot) で選ぶ。
     //   旧: 自機はマップ中心の固定・敵だけ外周の濃い霧の中 (初期の有視界が自機 約1250u・敵 約800u で、最初のコロニーまでの距離も違った)
     const spawnAngle = Math.random() * Math.PI * 2;
-    const spawnDist  = coreMode ? CORE.spawnDist + Math.random() * CORE.spawnVar : ENEMY_SPAWN_MIN + Math.random() * ENEMY_SPAWN_VAR; // 第255弾
+    const spawnDist  = coreMode ? CORE.spawnDist + Math.random() * CORE.spawnVar : matchTempo().min + Math.random() * matchTempo().var; // 第255弾
     const spawnCenterX = MAP_CX + Math.cos(spawnAngle) * spawnDist / 2;
     const spawnCenterY = MAP_CY + Math.sin(spawnAngle) * spawnDist / 2;
     const bossSpawn = findHidingSpot(spawnCenterX, spawnCenterY, 2000);
@@ -8363,6 +8376,7 @@ function startGame(shipType) {
       if (ew) ew.style.display = ''; // 第89弾: 電子戦は全艦種 (ハック波・断線パルス。ジャミングは潜航型だけ)
       if (dr) dr.style.display = shipType === 'stealth' ? 'none' : ''; }
     document.body.classList.add('in-game');
+    document.body.classList.toggle('core-match', coreMode); // 第269弾: コア試作に出ない物 (電子戦・搭載・部品) のボタンを隠す
     if (window.matchMedia('(pointer: coarse)').matches) requestLandscape(); // 出撃タップ(ユーザー操作)の中で要求する必要がある
     _syncOrientPause();
     resizeCanvas(); // HUD表示後にミニマップの実寸を測り直す
@@ -9675,7 +9689,7 @@ function trackEstimate(sa, ahead = 0) {
 // 追跡ボタンの幅表示 (±850 / ±1.2k)
 function _fmtR(r) { return '±' + (r >= 1000 ? (Math.round(r / 100) / 10) + 'k' : Math.round(r / 10) * 10); }
 // 弾が届くまでのフレーム数 (ビームは即着)
-function weaponFlightFrames(w, d) { return w === 'beam' ? 0 : w === 'missile' ? d / (missileMode === 'smart' ? 7.5 : 6) : d / 12; }
+function weaponFlightFrames(w, d) { return w === 'beam' ? 0 : w === 'missile' ? d / ((missileMode === 'smart' ? 7.5 : 6) * matchTempo().spd) : d / 12; }
 // 第120弾: 敵の見越し射撃 — 自機の visibleLeadPoint と同じ考え方 (弾が届く時刻の位置を2回の反復で求める)。旧: 鮮度×40フレームの固定の外挿で、実弾 (700uで約58フレーム) は動く相手に外れ続けた (命中率 自機90% / 敵33%)
 function enemyLeadPoint(e, lk, w) {
     if (!lk) return null;
@@ -15583,11 +15597,6 @@ function updateEnvInfo() {
     // GEN配分の要約 (上帯のGENボタン)
     const gs = (genMT ? 'MT ' : (FOCUS_JP[genFocusKey] || '') + ' ') + 'E' + Math.round(genAlloc.engine) + ' W' + Math.round(genAlloc.weapons) + ' S' + Math.round(genAlloc.sensors) + ' AI' + Math.round(genAlloc.ai); // 第39弾: 航行モード名とAI
     if (gs !== _hudCache.gen) { _hudCache.gen = gs; const el = document.getElementById('gen-summary'); if (el) el.textContent = gs; }
-    // メニューモーダルのセクター/クレジット
-    const mmSector = document.getElementById('mm-sector');
-    const mmCredits = document.getElementById('mm-credits');
-    if (mmSector) mmSector.textContent = `セクター: ${gameState.sector}`;
-    if (mmCredits) mmCredits.textContent = `クレジット: ${gameState.credits} SCR`;
 }
 // ============================================================
 // ゲームオーバー / セクタークリア
@@ -15605,12 +15614,10 @@ function showDeathBanner(cause) {
     setTimeout(() => el.classList.remove('active'), 4200);
 }
 function showGameOver() {
+    document.getElementById('death-banner')?.classList.remove('active'); // 倍速だと撃沈の札が残っていて重なる
     try { bgmEnd('defeat'); sfx('sys_defeat', 1); } catch (e) {}
-    document.getElementById('go-sector').textContent = gameState.sector;
-    document.getElementById('go-credits').textContent = gameState.credits;
-    document.getElementById('go-kills').textContent = enemiesKilled;
     const _rep = document.getElementById('go-report');
-    if (_rep) _rep.textContent = '戦闘詳報 — ' + formatHuntReport();
+    if (_rep) _rep.innerHTML = resultStatsHtml();
     // 第22弾: 撃沈の原因と、その前の被弾 (新しい順に最大4件)
     const _cz = document.getElementById('go-cause');
     if (_cz) {
@@ -15627,7 +15634,7 @@ function showGameOver() {
     gameState.wreckSalvage = Math.max(100, Math.floor(gameState.credits * 0.35));
     saveGame();
     document.getElementById('game-over-overlay').classList.remove('hidden');
-    setTimeout(() => openReplay(), 400); // 第23弾: 試合が終わったら記録を開く (閉じると終了画面)
+    setTimeout(() => openReplay(), 3500); // 第23弾: 試合が終わったら記録を開く (閉じると終了画面)。第269弾: 勝ちと同じ間をおき、撃沈の原因を読めるように (旧 0.4秒)
 }
 
 function showSectorClear(bonus) {
@@ -15705,7 +15712,8 @@ function drawScaleBar(ctx) {
     const z = camera.zoom; let d = SCALE_STEPS[0];
     for (const v of SCALE_STEPS) { d = v; if (v * z >= 60) break; }
     const px = d * z, ins = uiInsets();
-    const x0 = ins.left + 10, y0 = cssH - 42; // 第89弾: 下の状態の帯 (HULL) の真上
+    const cb = document.getElementById('combat-bar'), x0 = ins.left + 10, y0 = cssH - (cb && !cb.classList.contains('hidden') ? 74 : 42); // 戦闘バーが出ている間はその上へ
+    // 第89弾: 下の状態の帯 (HULL) の真上
     ctx.save();
     ctx.globalAlpha = 0.85; ctx.strokeStyle = '#bfeee0'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(x0, y0 - 5); ctx.lineTo(x0, y0); ctx.lineTo(x0 + px, y0); ctx.lineTo(x0 + px, y0 - 5); ctx.stroke();
@@ -20475,7 +20483,7 @@ const THEORY = {
         // 第254弾: 開始位置の規則 (公開ルール・双方が知っている)。自機と敵は中心を挟んで反対側に置かれる
         //   (generateSector・第98弾)。相手の位置の真値ではなく「どこから始めたか」の規則なので、相手の居場所の
         //   事前の見込み (年輪の foePrior) の起点に使ってよい。距離は ENEMY_SPAWN_MIN〜+VAR・隠れ場所の揺れは2000u。
-        spawn: { rule: 'mirror', minDist: ENEMY_SPAWN_MIN, varDist: ENEMY_SPAWN_VAR, jitter: 2000 },
+        spawn: { rule: 'mirror', get minDist() { return matchTempo().min; }, get varDist() { return matchTempo().var; }, jitter: 2000 },
     },
     // ── 感知の理論: 聴くのは4帯域。同調した帯域の方位記録が溜まると最小二乗で位置が締まる。
     //    聴音局 (制圧ノード/コロニー/哨戒機) が観測点を増やす。撃てば・動けば自分の信号も出る。
@@ -25756,7 +25764,8 @@ function _renderMapCfg() {
     const box = document.getElementById('com-map'); if (!box || !comCfg) return;
     const m = comCfg.map = Object.assign({}, MAP_DEF, comCfg.map);
     const empty = Math.max(0, 100 - m.cloud - m.rock);
-    const h = ['<div class="com-sec sub">マップ <small>' + (m.rnd ? '毎試合ランダム' : '雲 ' + m.cloud + '% / 岩石帯 ' + m.rock + '% / 空間 ' + empty + '%') + '</small></div><div class="com-sk-head"><button class="com-chip' + (_comMapOpen ? ' on' : '') + '" data-act="mapopen">' + (_comMapOpen ? '▴ 閉じる' : '▾ 設定する') + '</button><button class="com-chip" data-act="maprnd" title="マップの設定を今すぐ無作為に振る">🎲 ランダムに振る</button><button class="com-chip' + (m.rnd ? ' on' : '') + '" data-act="maprndon" title="ON: 試合ごとにマップの設定を無作為に決める">毎試合ランダム ' + (m.rnd ? 'ON' : 'OFF') + '</button><button class="com-chip" data-act="mapreset">初期値に戻す</button></div>'];
+    const tempo = comCfg.mode === 'core' ? '' : '<div class="com-row com-tempo"><span class="com-opt-lbl">展開</span>' + TEMPO.map((t, i) => '<button class="com-chip' + ((m.tempo || 0) === i ? ' on' : '') + '" data-act="maptempo" data-v="' + i + '">' + t.jp + ' <small>' + t.sub + '</small></button>').join('') + '</div>'; // 第269弾
+    const h = [tempo + '<div class="com-sec sub">マップ <small>' + (m.rnd ? '毎試合ランダム' : '雲 ' + m.cloud + '% / 岩石帯 ' + m.rock + '% / 空間 ' + empty + '%') + '</small></div><div class="com-sk-head"><button class="com-chip' + (_comMapOpen ? ' on' : '') + '" data-act="mapopen">' + (_comMapOpen ? '▴ 閉じる' : '▾ 設定する') + '</button><button class="com-chip" data-act="maprnd" title="マップの設定を今すぐ無作為に振る">🎲 ランダムに振る</button><button class="com-chip' + (m.rnd ? ' on' : '') + '" data-act="maprndon" title="ON: 試合ごとにマップの設定を無作為に決める">毎試合ランダム ' + (m.rnd ? 'ON' : 'OFF') + '</button><button class="com-chip" data-act="mapreset">初期値に戻す</button></div>'];
     h.push('<div class="com-areabar" id="mp-bar" title="面積の内訳"><i class="a-cloud" style="width:' + m.cloud + '%"></i><i class="a-rock" style="width:' + m.rock + '%"></i><i class="a-empty" style="width:' + empty + '%"></i></div>');
     if (_comMapOpen) {
         const sl = (ks) => ks.map(k => { const x = MAP_SL.find(q => q[0] === k); return '<label class="com-sl" title="' + x[6] + '"><span>' + x[1] + (x[6] ? '<small>' + x[6] + '</small>' : '') + '</span><input type="range" min="' + x[2] + '" max="' + x[3] + '" step="' + x[4] + '" value="' + m[k] + '" data-act="map" data-k="' + k + '"><b id="mp-' + k + '">' + m[k] + x[5] + '</b></label>'; }).join('');
@@ -25795,7 +25804,7 @@ function _applyMatchRandoms() {
         if (comCfg.lo && !ex.loadout) comCfg.lo[sd] = {}; // 積み込みは persShare (性格に合わせる・の設定) が無作為度を決める
         if (!ex.skill) { const match = !(comCfg.personaMatch && comCfg.personaMatch[sd] && comCfg.personaMatch[sd].skill === false); comCfg.sk[sd] = rollSkillSet(comPersonalityFor(sd), match); }
     }
-    if (comCfg.map && comCfg.map.rnd && !(comCfg.randExcl && comCfg.randExcl.map)) comCfg.map = Object.assign(rollMapCfg(), { rnd: true });
+    if (comCfg.map && comCfg.map.rnd && !(comCfg.randExcl && comCfg.randExcl.map)) comCfg.map = Object.assign(rollMapCfg(), { rnd: true, tempo: comCfg.map.tempo });
 }
 // 試合の設定画面 (タイトルでモードを選ぶと開く)。自機をプレイヤーが操作するか COM が操作するかを選べる
 function openMatchSetup(mode) {
@@ -25882,9 +25891,10 @@ function exitComDemo() { location.reload(); }
         }
         else if (act === 'mapopen') _comMapOpen = !_comMapOpen;
         else if (act === 'mapreset') comCfg.map = Object.assign({}, MAP_DEF);
-        else if (act === 'maprnd') comCfg.map = Object.assign(rollMapCfg(), { rnd: comCfg.map.rnd });
+        else if (act === 'maprnd') comCfg.map = Object.assign(rollMapCfg(), { rnd: comCfg.map.rnd, tempo: comCfg.map.tempo });
         else if (act === 'maprndon') comCfg.map.rnd = !comCfg.map.rnd;
         else if (act === 'mapconvoy') comCfg.map.convoy = +v;
+        else if (act === 'maptempo') comCfg.map.tempo = +v;
         else if (act === 'mode') comCfg.mode = v;
         else if (act === 'higgs') comCfg.higgsView = !comCfg.higgsView;
         else if (act === 'think') comCfg.think = !comCfg.think;
@@ -25982,7 +25992,7 @@ function xoEvaluate() {
     if (!player) return null;
     if (player.hp <= 0) return { tone: 'bad', text: '艦体崩壊 — 通信途絶' };
     if (sectorCleared && coreMode) return { tone: 'good', text: (enemies.length ? 'コア試作: 点数で勝利' : 'コア試作: 敵艦を撃沈して勝利') + ' (自' + coreScore.p + ' — 敵' + coreScore.e + ')' }; // 第256弾
-    if (sectorCleared) return { tone: 'good', text: '敵艦撃沈 — セクター制圧。帰投して補給・改修へ', act: { label: '帰投', fn: () => openDebrief() } };
+    if (sectorCleared) return { tone: 'good', text: enemies.length ? '全コロニーを占有 — 勝利' : '敵艦を撃沈 — 勝利' };
 
     // 第34弾: 凪の予兆は最優先 (15秒しかない)
     if (lullPhase === 'warn' && !(player.targetEntity && player.targetEntity.inVision)) { const sp = (_frameCount % 30 === 0 || !_xoLullSp) ? (_xoLullSp = lullShelterSpot(player.x, player.y, 6000) || 0) : _xoLullSp; return { tone: 'go', text: 'あと' + Math.ceil(lullT / 60) + '秒で凪 — 霧が晴れて遠くまで見える/見られる。' + (lullSheltered(player) ? 'ここは隠れ場所' : sp ? sp.lbl + 'が方位' + compassDeg(Math.atan2(sp.y - player.y, sp.x - player.x)) + '° ' + Math.round(sp.d / 100) * 100 + 'u' : '近くに隠れ場所は無い — 見張るか') }; }
@@ -26812,7 +26822,7 @@ function _stepWorldCore() {
             if (allEnemiesDown || sdWin || coreWin) {
                 sectorCleared = true;
                 if (coreWin && !allEnemiesDown) logMessage('MISSION: コア試作 — 点数で勝利 (自' + coreScore.p + ' — 敵' + coreScore.e + ')', 'system-msg');
-                if (coreMode) coreResultShow(true, allEnemiesDown ? '敵艦を撃沈' : coreScore.p >= CORE.scoreWin ? '点数が' + CORE.scoreWin + 'に到達' : '時間切れ — 点差で勝ち'); // 第256弾
+                coreResultShow(true, allEnemiesDown ? '敵艦を撃沈' : !coreMode ? '全コロニーを占有' : coreScore.p >= CORE.scoreWin ? '点数が' + CORE.scoreWin + 'に到達' : '時間切れ — 点差で勝ち'); // 第256弾
                 try { bgmEnd('victory'); sfx('sys_victory', 1); } catch (e) {}
                 matchRecEvent('clear', player.x, player.y, allEnemiesDown ? 'セクター制圧 (敵艦撃沈)' : coreWin ? 'コア試作: 点数で勝利 (自' + coreScore.p + ' — 敵' + coreScore.e + ')' : 'セクター制圧 (全コロニーをハック)'); // 第256弾: 点数勝ちの文言
                 // 第23弾: スカーミッシュ — 勝敗が付いたら試合終了。作戦報告を出し、その上に試合の記録を開く (COM対戦も通常も)
@@ -26822,7 +26832,6 @@ function _stepWorldCore() {
                 if (gameState.career) gameState.career.bestSector = Math.max(gameState.career.bestSector || 1, gameState.sector);
                 updateTopUI();
                 saveGame();
-                if (!coreMode) showSectorClear(bonus); // 第256弾: コア試作は中央の結果表示だけ
                 if (sdWin && !allEnemiesDown) {
                     logMessage(`MISSION: 全コロニーをハック。S&D目標達成。ボーナス: +${bonus} CR`, 'system-msg');
                 } else {
@@ -27273,7 +27282,6 @@ btnLeave.addEventListener('click', () => {
 function getUpgradeCost(lv) { return lv * 300; } // Lv1→2: 300 SCR, Lv2→3: 600 SCR
 
 function updateDockingUI() {
-    document.getElementById('dock-credits').textContent = gameState.credits;
 
     const missingHp = player.maxHp - player.hp;
     const repairCost = Math.ceil(missingHp / 2);
@@ -27467,7 +27475,7 @@ function openDebrief() {
     ];
     const rep = document.getElementById('db-report');
     if (rep) rep.innerHTML = rows.map(r => `<div><span>${r[0]}</span><b>${r[1]}</b></div>`).join('');
-    const sec = document.getElementById('db-sector'); if (sec) sec.textContent = 'SECTOR ' + gameState.sector;
+    const sec = document.getElementById('db-sector'); if (sec) sec.textContent = '';
     const lead = document.getElementById('db-lead');
     if (lead) lead.textContent = coreMode ? 'コア試作 — ' + (enemies.length ? '点数で勝利' : '敵艦を撃沈') + ' (自' + coreScore.p + ' — 敵' + coreScore.e + ')' : (st.dmgTaken || 0) === 0 ? '無傷で敵艦を撃沈 — 完璧な狩りだ' : (st.ambushes ? '先に見つけ、先に撃った — セクター制圧' : '敵艦撃沈 — セクター制圧');
     document.getElementById('debrief-overlay')?.classList.remove('hidden');
