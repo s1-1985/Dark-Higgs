@@ -76,7 +76,19 @@ const {chromium} = require('playwright');
         assert.match(await page.textContent('#cb-light'),/再発光.*見張り/);
         assert.match(await page.textContent('#xo-text'),/過去の発射地点/);
         if (width===844 && process.env.SHOT) await page.screenshot({path:process.env.SHOT});
+        await page.evaluate(()=>{ _recOn=true; _inputLog=[]; });
         await tap(btn);
+        await page.evaluate(()=>{ // 人の試合の記録に残り、再生で同じ地点へ撃つ
+            const check=(ok,label)=>{if(!ok) throw Error(label);};
+            const p=coreFlashMark(player), log=_inputLog.filter(x=>x[1]==='coreReplyShot');
+            check(log.length===1 && log[0][2][0]===p.f && _inputLog.length===1,'光点への発射を1回だけ記録');
+            const n=projectiles.length, ammo=cargo.ammoM, fired=player._lastFireF, replyF=player._replyF;
+            player._lastFireF=-1e9; player.missileReloading=false; player.fireCooldown=0;
+            playReplay={inp:[[_frameCount,'coreReplyShot',[p.f]]],live:true,ii:0}; prpApplyInputs(); playReplay=null;
+            const pr=projectiles.at(-1);
+            check(projectiles.length===n+1 && pr.target.x===p.x && pr.target.y===p.y,'再生でも発射');
+            projectiles.pop(); cargo.ammoM=ammo; player._lastFireF=fired; player._replyF=replyF; _recOn=false;
+        });
         await page.evaluate(before=>{
             const check=(ok,label)=>{if(!ok) throw Error(label);};
             const e=enemies.find(s=>s.type!=='fighter'),last=coreFlashMark(player);

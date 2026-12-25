@@ -1945,6 +1945,11 @@ function coreReplyBlock(me, p) {
     const a = Math.atan2(p.y-me.y, p.x-me.x);
     return Math.abs(_angDiff(a, me.angle)) < WEAPON_FIRE_ARC.missile ? '' : '射角外';
 }
+// 人の「光点へ魚雷」。記録に残す入口 (REC_FNS)。引数は選んだ発光の時刻 — その後に新しい発光が届いていたら撃たない
+function coreReplyShot(f) {
+    const p = coreFreshFlash(player);
+    return !!p && p.f === f && coreReply(player, p);
+}
 function coreReply(me, p) {
     if (coreReplyBlock(me, p)) return false;
     if (me === player) {
@@ -2828,8 +2833,11 @@ function drawFogHoles(ctx, holes, fogCol, fogAlpha) {
     // 第269弾: 通常モードは縁をぼかすので、板は小さくてよい (拡大で滑らかになる)。コア試作は岩の影が鋭いので従来の大きさ
     const sc = Math.min(1, (coreMode ? 1024 : 512) / Math.max(1, cssW, cssH)), w = Math.max(1, Math.ceil(cssW * sc)), h = Math.max(1, Math.ceil(cssH * sc));
     if (!_fogCv) { _fogCv = document.createElement('canvas'); _fogCx = _fogCv.getContext('2d'); }
-    if (_fogCv.width !== w || _fogCv.height !== h) { _fogCv.width = w; _fogCv.height = h; }
-    const fc = _fogCx, z = camera.zoom * sc, t = _frameCount / 60;
+    // 通常モードは ぼかす前の板 (_fogCv2) に描いてから _fogCv へ滲ませる。コア試作は _fogCv に直接描く
+    if (!coreMode && !_fogCv2) { _fogCv2 = document.createElement('canvas'); _fogCx2 = _fogCv2.getContext('2d'); }
+    const fc = coreMode ? _fogCx : _fogCx2;
+    if (fc.canvas.width !== w || fc.canvas.height !== h) { fc.canvas.width = w; fc.canvas.height = h; }
+    const z = camera.zoom * sc, t = _frameCount / 60;
     fc.setTransform(1, 0, 0, 1, 0, 0); fc.globalCompositeOperation = 'source-over'; fc.globalAlpha = 1; fc.clearRect(0, 0, w, h);
     // 第245弾 (Codexレビュー指摘の是正): ここを fogAlpha で塗ると _fogCv の最大アルファが0.86〜0.96止まりになり、
     //   視界の外へ出てもう何も消さない(層が1つも掛からない)領域で、雲側を destination-out した時に素抜けできず
@@ -2862,14 +2870,12 @@ function drawFogHoles(ctx, holes, fogCol, fogAlpha) {
     }
     // 第269弾: ぼかしは小さな板の上で1回だけ (旧: 画面の実寸で暗幕と雲の2回。全画面のぼかしがスマホで重かった)
     if (!coreMode) {
-        if (!_fogCv2) { _fogCv2 = document.createElement('canvas'); _fogCx2 = _fogCv2.getContext('2d'); }
-        if (_fogCv2.width !== w || _fogCv2.height !== h) { _fogCv2.width = w; _fogCv2.height = h; }
-        const b = _fogCx2, r = FOG_BLUR_PX * sc;
-        b.clearRect(0, 0, w, h);
+        const b = _fogCx, r = FOG_BLUR_PX * sc;
+        if (_fogCv.width !== w || _fogCv.height !== h) { _fogCv.width = w; _fogCv.height = h; }
+        b.setTransform(1, 0, 0, 1, 0, 0); b.globalCompositeOperation = 'source-over'; b.globalAlpha = 1; b.clearRect(0, 0, w, h);
         try { b.filter = `blur(${r}px)`; } catch (e) {}
-        b.drawImage(_fogCv, -r, -r, w + r * 2, h + r * 2); // 画面の端が透けないよう、わずかにはみ出して貼る
+        b.drawImage(fc.canvas, -r, -r, w + r * 2, h + r * 2); // 画面の端が透けないよう、わずかにはみ出して貼る。以後の暗幕・雲の抜き型・3Dは滲んだ板 (_fogCv) を使う
         b.filter = 'none';
-        const cv = _fogCv, cx = _fogCx; _fogCv = _fogCv2; _fogCx = _fogCx2; _fogCv2 = cv; _fogCx2 = cx; // 以後の暗幕・雲の抜き型・3Dは滲んだ方を使う
     }
     ctx.save(); ctx.setTransform(_dpr, 0, 0, _dpr, 0, 0); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';
     ctx.globalAlpha = fogAlpha; // _fogCv 自体は常に満タン(1)で焼いたので、画面に貼る時だけここで暗さを掛ける
@@ -23841,7 +23847,7 @@ function setCombatMode(k, v) {
         const point = button._pressedPoint || button._point;
         button._pressedPoint = null;
         // 操作中に新しい発光が届いた場合、見ていなかった地点へ注文を移さない。
-        if (!comDemo && !playReplay && !player._ptFire && !player._fireOrder && coreReply(player, point))
+        if (!comDemo && !playReplay && !player._ptFire && !player._fireOrder && point && coreReplyShot(point.f))
             updateCombatBar();
     });
     const hold = document.getElementById('cb-keep');
@@ -27404,7 +27410,7 @@ if (speedPicker) {
 //   ⚠️ 記録していない操作 (ドックでの積み込みの編集 など) があるとずれる → リプレイは記録の1秒ごとの位置と比べ、ずれたら表示する。
 var _recOn = false, _inputLog = [], _recDepth = 0, _prpApplying = false;
 const REC_FNS = ['escapeChoose', 'droneEncChoose', 'orderMove', 'setStance', 'cycleStance', 'toggleCoast', 'useBoost', 'toggleBand', 'switchBand', 'setBandLevel', 'fireOmniSonar', 'fireDirectionalSonar', 'cycleSonarLevel', 'selectSonarBand',
-    'switchWeapon', 'setMissileMode', 'playerFireWeapon', 'issueFireOrder', 'freeFireAt', 'toggleAutoAttack', 'setCombatMode', 'lockEntity', 'lockSignalTarget', 'clearLockTarget', 'cycleLockTarget', 'trackNextSignal',
+    'switchWeapon', 'setMissileMode', 'playerFireWeapon', 'issueFireOrder', 'freeFireAt', 'coreReplyShot', 'toggleAutoAttack', 'setCombatMode', 'lockEntity', 'lockSignalTarget', 'clearLockTarget', 'cycleLockTarget', 'trackNextSignal',
     'deployDrone', 'launchLure', 'droneOrder', 'placeMine', 'fireHackPulse', 'selectHackWave', 'selectDroneHack', 'tryPickDroneHack', 'setGenFocus', 'setGenMT', 'requestEngineSwitch', 'cycleAiLevel',
     'takePart', 'takeLoot', 'partInstall', 'partUninstall', 'hijackDerelict'];
 function _hReplay() { return !!(playReplay && playReplay.inp && playReplay.live); }

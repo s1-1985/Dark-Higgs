@@ -1,10 +1,10 @@
 import * as THREE from './vendor/three/three.module.js';
 import { GLTFLoader } from './vendor/three/GLTFLoader.js';
-import { worldForSprite, createWorldTemplate } from './world3d.js?v=20261225-n269';
-import { createVolumeFog } from './fog3d.js?v=20261225-n269';
-import { prepareTechGeometry, rigTechInstance } from './tech3d.js?v=20261225-n269';
+import { worldForSprite, createWorldTemplate } from './world3d.js?v=20261225-n269b';
+import { createVolumeFog } from './fog3d.js?v=20261225-n269b';
+import { prepareTechGeometry, rigTechInstance } from './tech3d.js?v=20261225-n269b';
 
-import { modelForSprite, createModelCache, spritePlacement } from './unit-models.js?v=20261225-n269';
+import { modelForSprite, createModelCache, spritePlacement } from './unit-models.js?v=20261225-n269b';
 const COS = Math.cos(35 * Math.PI / 180), SIN = Math.sin(35 * Math.PI / 180);
 export async function createRenderer({ onFailure }) {
     const output = document.createElement('canvas');
