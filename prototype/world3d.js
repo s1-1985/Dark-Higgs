@@ -12,7 +12,7 @@ const FILES = {
 };
 const COLORS = { helios:0x8adeff,crow:0xff643d,valkyr:0xffcf35,rustroad:0xc68a46,sanctum:0xbe87ff,fogborn:0x38dfba };
 export function worldForSprite(image) {
-    const file = /(?:^|\/)([a-z0-9_]+)\.png(?:[?#]|$)/.exec(image.currentSrc || image.src || '')?.[1];
+    const file = /(?:^|\/)([a-z0-9_]+)\.(?:png|webp)(?:[?#]|$)/.exec(image.currentSrc || image.src || '')?.[1];
     if (!file) return null;
     const faction = /^f2_(helios|crow|valkyr|rustroad|sanctum|fogborn)_(missile|boarder)$/.exec(file);
     const base = file.replace(/_l(?:base|[0-3])$/, '');

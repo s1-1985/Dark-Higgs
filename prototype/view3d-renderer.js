@@ -1,10 +1,10 @@
 import * as THREE from './vendor/three/three.module.js';
 import { GLTFLoader } from './vendor/three/GLTFLoader.js';
-import { worldForSprite, createWorldTemplate } from './world3d.js?v=20261128-world1';
-import { createVolumeFog } from './fog3d.js?v=20261128-world1';
-import { prepareTechGeometry, rigTechInstance } from './tech3d.js?v=20261128-world1';
+import { worldForSprite, createWorldTemplate } from './world3d.js?v=20261225-n269';
+import { createVolumeFog } from './fog3d.js?v=20261225-n269';
+import { prepareTechGeometry, rigTechInstance } from './tech3d.js?v=20261225-n269';
 
-import { modelForSprite, createModelCache, spritePlacement } from './unit-models.js?v=20261128-world1';
+import { modelForSprite, createModelCache, spritePlacement } from './unit-models.js?v=20261225-n269';
 const COS = Math.cos(35 * Math.PI / 180), SIN = Math.sin(35 * Math.PI / 180);
 export async function createRenderer({ onFailure }) {
     const output = document.createElement('canvas');
@@ -161,7 +161,7 @@ export async function createRenderer({ onFailure }) {
             if (spec.kind === 'rock') obj.scale.set(length, length * .5, length * .8);
             if (spec.kind === 'cloud' || spec.kind === 'storm' || spec.kind === 'vent') obj.rotation.y += (frame.time || 0) * .06;
             if (obj.userData.tech) {
-                const pose = /_mech_(fire|ready|slash|thrust)\.png/.exec(img.currentSrc || img.src || '')?.[1] || '';
+                const pose = /_mech_(fire|ready|slash|thrust)\.(?:png|webp)/.exec(img.currentSrc || img.src || '')?.[1] || '';
                 obj.userData.tech.update(pose, frame.time || 0);
             }
             return true;

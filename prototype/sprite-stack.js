@@ -183,7 +183,7 @@ const MobileSpriteStack = (() => {
             queued.push(entry);
             schedule();
         };
-        if (entry.img.src.split('?')[0].endsWith('/f2_helios_' + entry.role + '.png')) {
+        if (new RegExp('/f2_helios_' + entry.role + '\\.(png|webp)$').test(entry.img.src.split('?')[0])) {
             const atlas = new Image();
             atlas.onload = () => {
                 if (atlases.get(entry.img) !== entry) return;
@@ -194,7 +194,7 @@ const MobileSpriteStack = (() => {
                 } else enqueue();
             };
             atlas.onerror = enqueue;
-            atlas.src = 'assets/stacks/helios_' + entry.role + '.png?v=20261127a246';
+            atlas.src = 'assets/webp/stacks/helios_' + entry.role + '.webp?v=20261225a';
         } else enqueue();
     }
 

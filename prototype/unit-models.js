@@ -10,9 +10,9 @@ export const UNIT_MODELS = Object.freeze(Object.fromEntries(
     }))
 ));
 export function modelForSprite(img) {
-    const match = /(?:^|\/)f2_(helios|crow|valkyr|rustroad|sanctum|fogborn)_(assault|stealth|carrier|fighter|scout|mech)(?:_(?:fire|ready|slash|thrust))?\.png(?:[?#]|$)/.exec(img.currentSrc || img.src || '');
+    const match = /(?:^|\/)f2_(helios|crow|valkyr|rustroad|sanctum|fogborn)_(assault|stealth|carrier|fighter|scout|mech)(?:_(?:fire|ready|slash|thrust))?\.(?:png|webp)(?:[?#]|$)/.exec(img.currentSrc || img.src || '');
     // Pose aliases exist only for Tech; never substitute another faction or role.
-    if (!match || (match[2] !== 'mech' && /_(?:fire|ready|slash|thrust)\.png/.test(match[0]))) return null;
+    if (!match || (match[2] !== 'mech' && /_(?:fire|ready|slash|thrust)\.(?:png|webp)/.test(match[0]))) return null;
     return UNIT_MODELS[`${match[1]}-${match[2]}`];
 }
 // Loading starts only after the original draw/visibility gate and screen culling.

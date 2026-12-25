@@ -321,14 +321,17 @@ function coreHudUpdate() {
 function coreBriefShow() {
     const el = _coreEl('core-brief', 'core-brief',
         '<div class="cb-title">コア試作 — 先に見つけて、先に撃つ</div>' +
-        '<ul><li>中央のコロニー3つ。<b>占有したコロニー1つにつき毎秒1点</b> (600u以内に8秒・相手が居ると進まない)</li>' +
-        '<li><b>' + CORE.scoreWin + '点</b>か<b>' + Math.round(CORE.timeLimit / 3600) + '分</b>で多い方の勝ち。撃沈しても勝ち</li>' +
-        '<li>明るい艦は最大12,000u先から見える。水色の雲で双方の視界が縮む。岩石・残骸の濃い部分は光を遮る。雲の縁で機関を止めると、自艦の光を抑えて晴れ間を見張れる。</li>' +
-        '<li>発砲光は最大<b>18,000u</b>先に届く。光だけ見えたら発射地点と経過秒数を表示。</li>' +
-        '<li>待伏中は発砲光の方へ艦首を向けて見張る。近くで再び光れば<b>光点へ魚雷</b>で過去の地点に1発。自動攻撃ONでもこの発射は手動。撃てば自艦も光る。</li>' +
-        '<li>雲の中では艦も魚雷も航跡を残す。対応帯域で古い跡を拾うとAIが解析。出力を上げると速くなる。<b>来た方角 → 進んだ方角</b>を表示。フォトンは跡が薄く光は強い。</li>' +
-        '<li>戦闘バーの<b>待伏</b>で、相手が射程を横切るなら減速して待つ。魚雷発射後は横へ転舵。発光が収まったら、雲の中か敵が真横以降で機関を切る。撃ち合いでは早めに機関を切る。<b>停止を維持</b>で再装填後も漂い、<b>再点火</b>で戻せる。水色の矢印は惰性で進む方向、緑の三角は艦首。手動で解除。自動攻撃の設定は変わらない。</li>' +
-        '<li>魚雷は射程' + CORE.mslRange + 'u・気付かれる前に当てれば×' + CORE.ambushMul + '</li></ul>' +
+        '<ul><li>中央にコロニー3つ。<b>占有1つにつき毎秒1点</b> (600u以内に8秒)</li>' +
+        '<li><b>' + CORE.scoreWin + '点</b>先取、' + Math.round(CORE.timeLimit / 3600) + '分なら多い方の勝ち。<b>撃沈でも勝ち</b></li>' +
+        '<li>動く艦・撃った艦は明るく、遠くから見える。<b>雲の縁で機関を止めて見張る</b></li>' +
+        '<li>気付かれる前に魚雷を当てれば<b>威力×' + CORE.ambushMul + '</b></li></ul>' +
+        '<details><summary>くわしく</summary><ul>' +
+        '<li>明るい艦は最大12,000u先から見える。雲は双方の視界を縮め、岩石・残骸の濃い部分は光を遮る</li>' +
+        '<li>発砲光は最大18,000u先に届く。光だけ見えたら、発射地点と経過秒数を表示する</li>' +
+        '<li>雲の中では艦も魚雷も航跡を残す。対応する帯域で拾うとAIが解析し、<b>来た方角 → 進んだ方角</b>を出す。フォトンは跡が薄く、光は強い</li>' +
+        '<li>戦闘バーの<b>待伏</b>: 相手が射程を横切るなら減速して待ち、撃った後は横へ転舵して機関を切る。発砲光の方へ艦首を向けて見張り、近くで再び光れば<b>光点へ魚雷</b>で1発撃てる (手動)</li>' +
+        '<li><b>停止を維持</b>で再装填の後も漂う。<b>再点火</b>か移動命令で戻る。水色の矢印は惰性で進む方向、緑の三角は艦首</li>' +
+        '<li>魚雷の射程は' + CORE.mslRange + 'u</li></ul></details>' +
         '<button class="btn" id="cb-ok">了解</button>');
     el.style.display = '';
     const close = () => { el.style.display = 'none'; if (el._paused) { el._paused = false; togglePause(false); } };
@@ -861,7 +864,7 @@ const THRUSTER_DEFS = { // 第48弾: Star Citizen チャート参照の絵 (Higg
 // スプライト画像 (Higgsfield生成・背景除去済みPNG / prototype/assets/)
 // 全て bow=+x (右向き) なのでゲームの angle 規約と一致。読み込み完了まではベクター描画にフォールバック。
 // ============================================================
-const SPRITE_VER = '20261123g';
+const SPRITE_VER = '20261225a';
 const SPRITE_FILES = {
     // 第197弾: 強襲突撃艇 (6勢力)
     f2_helios_boarder: 'assets/f2_helios_boarder.png', f2_crow_boarder: 'assets/f2_crow_boarder.png', f2_valkyr_boarder: 'assets/f2_valkyr_boarder.png',
@@ -1015,25 +1018,37 @@ const SPRITE_FILES = {
     fx_field_cloud: 'assets/fx_field_cloud.png',
     fx_field_vent:  'assets/fx_field_vent.png',
 };
-const SPRITES = {};
-for (const k in SPRITE_FILES) {
+// 第269弾: 起動時に全6勢力ぶんのPNG (約65MB) を読んでいた → 軽いWebPを、使う物だけ読む。
+//   SPRITES.x に初めて触れた時に読み始める (読めるまでは従来どおり図形)。先読みは preloadSprites。元絵のPNGはWebPが読めない時の予備
+//   絵を足したら python3 tools/build_webp.py を実行し SPRITE_VER を更新する
+function webpOf(file) { return file.replace(/^assets\/(.+)\.png$/, 'assets/webp/$1.webp'); }
+const SPRITES = {}, _spriteImg = {};
+for (const k in SPRITE_FILES) Object.defineProperty(SPRITES, k, { enumerable: true, get() {
+    if (_spriteImg[k]) return _spriteImg[k];
     const img = new Image();
-    img.src = SPRITE_FILES[k] + '?v=' + SPRITE_VER; // 第49弾: 絵を差し替えても古い画像がキャッシュに残らないように
-    SPRITES[k] = img;
+    img.src = webpOf(SPRITE_FILES[k]) + '?v=' + SPRITE_VER; // 第49弾: 絵を差し替えても古い画像がキャッシュに残らないように
+    return _spriteImg[k] = img;
+} });
+// 勢力に関係ない絵 (拠点・効果など) と、渡された勢力の絵を先に読む
+function preloadSprites(...factions) {
+    for (const k in SPRITE_FILES) {
+        const m = /^f2_([a-z]+)_/.exec(k);
+        if (m ? factions.includes(m[1]) : !/^(ship|enemy|e|drone_mech|drone_scout|drone_attack|drone_missile)_/.test(k)) SPRITES[k];
+    }
 }
 // 第55弾 (オーナー報告: 自艦が絵でなく暗い六角形の代替図形で出ていた): 絵の読み込みに失敗した (通信の失敗・配信の更新中など) まま二度と読み込まれなかった →
 // 失敗した絵は数秒ごとに別のURLで読み直す (最大10回)。読み込めるまでは従来どおり代替図形で描く
 const _spriteTry = {};
 setInterval(() => {
-    for (const k in SPRITES) {
-        const im = SPRITES[k];
+    for (const k in _spriteImg) {
+        const im = _spriteImg[k];
         if (!(im.complete && im.naturalWidth === 0)) continue;
         const n = _spriteTry[k] || 0;
         if (n >= 10) continue;
         _spriteTry[k] = n + 1;
         const ni = new Image();
         ni.src = SPRITE_FILES[k] + '?v=' + SPRITE_VER + '&r=' + (n + 1);
-        SPRITES[k] = ni;
+        _spriteImg[k] = ni;
     }
 }, 4000);
 // 敵タイプ → スプライトキー
@@ -1049,6 +1064,7 @@ const FACTIONS = {
     fogborn:  { jp: 'フォグボーン', sub: '瓶緑×黒 / 形: 直線のない生き物(エイ・クジラ) / 署名: 青緑に光る脈とエラの噴射口' },
 };
 for (const k in FACTIONS) FACTIONS[k].ships = { assault: 'f2_' + k + '_assault', stealth: 'f2_' + k + '_stealth', carrier: 'f2_' + k + '_carrier' };
+window.addEventListener('load', () => (window.requestIdleCallback || setTimeout)(() => preloadSprites())); // 勢力に関係ない絵はロビーの間に
 function skinOf(side) { const c = cfgMatch(); const k = c && c.skin && c.skin[side]; return FACTIONS[k] ? k : (side === 'p' ? 'helios' : 'crow'); }
 function factionShipKey(side, cls) { return FACTIONS[skinOf(side)].ships[cls] || FACTIONS[skinOf(side)].ships.assault; }
 // ドローン・ミサイルの絵は勢力ごとのセット (第163弾)。呼び出し側の旧キー (味方系/敵系) を役割に直して 勢力の絵を返す
@@ -2754,7 +2770,7 @@ function visWobbleK(ang, t) {
 // 第245弾: ①この層の半径にも visWobbleK を掛け、縁をゆっくり有機的に揺らす ②同じ層・同じ揺らぎで「見えている強さ」の
 //   マスク(_visCv・白を source-over で積む＝暗闇側の destination-out と対になる累積式)も同時に作る。雲の重ね描き
 //   (drawFogOfWar)はこれを destination-in でマスクに使うので、暗闇の縁と雲の縁が完全に同じ滑らかさで揃う。
-let _fogCv = null, _fogCx = null, _cloudCv = null, _cloudCx = null;
+let _fogCv = null, _fogCx = null, _fogCv2 = null, _fogCx2 = null, _cloudCv = null, _cloudCx = null;
 let _fogMaskW = 0, _fogMaskH = 0, _fogMaskZ = 1; // 雲の重ね描き側が _fogCv を同じ解像度・変換で抜き型に再利用するための値
 const FOG_HOLE_LAYERS = (() => {
     const N = 10, kFrom = 1.22, kTo = 0.58;
@@ -2796,7 +2812,8 @@ function drawCoreShadows(fc, s) {
     fc.restore();
 }
 function drawFogHoles(ctx, holes, fogCol, fogAlpha) {
-    const sc = Math.min(1, 1024 / Math.max(1, cssW, cssH)), w = Math.max(1, Math.ceil(cssW * sc)), h = Math.max(1, Math.ceil(cssH * sc));
+    // 第269弾: 通常モードは縁をぼかすので、板は小さくてよい (拡大で滑らかになる)。コア試作は岩の影が鋭いので従来の大きさ
+    const sc = Math.min(1, (coreMode ? 1024 : 512) / Math.max(1, cssW, cssH)), w = Math.max(1, Math.ceil(cssW * sc)), h = Math.max(1, Math.ceil(cssH * sc));
     if (!_fogCv) { _fogCv = document.createElement('canvas'); _fogCx = _fogCv.getContext('2d'); }
     if (_fogCv.width !== w || _fogCv.height !== h) { _fogCv.width = w; _fogCv.height = h; }
     const fc = _fogCx, z = camera.zoom * sc, t = _frameCount / 60;
@@ -2830,11 +2847,20 @@ function drawFogHoles(ctx, holes, fogCol, fogAlpha) {
         fc.moveTo(MAP_CX+MAP_RADIUS, MAP_CY); fc.arc(MAP_CX, MAP_CY, MAP_RADIUS, 0, Math.PI*2);
         fc.fillStyle = '#000'; fc.fill('evenodd');
     }
-    ctx.save(); ctx.setTransform(_dpr, 0, 0, _dpr, 0, 0); ctx.imageSmoothingEnabled = true;
+    // 第269弾: ぼかしは小さな板の上で1回だけ (旧: 画面の実寸で暗幕と雲の2回。全画面のぼかしがスマホで重かった)
+    if (!coreMode) {
+        if (!_fogCv2) { _fogCv2 = document.createElement('canvas'); _fogCx2 = _fogCv2.getContext('2d'); }
+        if (_fogCv2.width !== w || _fogCv2.height !== h) { _fogCv2.width = w; _fogCv2.height = h; }
+        const b = _fogCx2, r = FOG_BLUR_PX * sc;
+        b.clearRect(0, 0, w, h);
+        try { b.filter = `blur(${r}px)`; } catch (e) {}
+        b.drawImage(_fogCv, -r, -r, w + r * 2, h + r * 2); // 画面の端が透けないよう、わずかにはみ出して貼る
+        b.filter = 'none';
+        const cv = _fogCv, cx = _fogCx; _fogCv = _fogCv2; _fogCx = _fogCx2; _fogCv2 = cv; _fogCx2 = cx; // 以後の暗幕・雲の抜き型・3Dは滲んだ方を使う
+    }
+    ctx.save(); ctx.setTransform(_dpr, 0, 0, _dpr, 0, 0); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';
     ctx.globalAlpha = fogAlpha; // _fogCv 自体は常に満タン(1)で焼いたので、画面に貼る時だけここで暗さを掛ける
-    if (!coreMode) try { ctx.filter = `blur(${FOG_BLUR_PX}px)`; } catch (e) {}
     ctx.drawImage(_fogCv, 0, 0, cssW, cssH);
-    ctx.filter = 'none';
     ctx.restore();
     _fogMaskW = w; _fogMaskH = h; _fogMaskZ = z;
 }
@@ -2927,15 +2953,14 @@ function drawFogOfWar(ctx) {
         }
         cc.setTransform(1, 0, 0, 1, 0, 0);
         cc.globalCompositeOperation = 'destination-out';
-        if (!coreMode) try { cc.filter = `blur(${FOG_BLUR_PX}px)`; } catch (e) {}
         cc.drawImage(_fogCv, 0, 0, _fogMaskW, _fogMaskH); // _fogCv=「見えている強さ」の逆数(0〜1、常に満タンで焼いた生データ) → 暗い所ほど雲を消す
-        cc.filter = 'none'; cc.globalCompositeOperation = 'source-over';
+        cc.globalCompositeOperation = 'source-over';
 
         ctx.save();
         ctx.setTransform(_dpr, 0, 0, _dpr, 0, 0);
         ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = 0.5 * (1 - LULL_FOG * lullK); // 第34弾: 凪で霧が晴れる
-        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';
         if (!window.Experimental3D || !Experimental3D.captureFog(_cloudCv, _fogCv, ctx.globalAlpha)) ctx.drawImage(_cloudCv, 0, 0, cssW, cssH);
         ctx.restore();
     }
@@ -8318,6 +8343,7 @@ function startGame(shipType) {
     WEAPON_RANGE.missile = coreMode ? CORE.mslRange : 2200; // 第255弾: 魚雷の射程 (通常は 2200 のまま)
     if (debugMode) toggleDebugMode(false); // 第73弾: 出撃のたびにデバッグ(無敵・凍結)を切る — 前の試合の無敵が次の試合に残っていた
     try { bgmMatchStart(); sfx('sys_battle_start', 0.9); } catch (e) {}
+    preloadSprites(skinOf('p'), skinOf('e')); // 第269弾: この試合に出る勢力の絵だけ読む
     gameState.shipType = shipType;
     // 敵艦種: ロビーで選択された値をセット
     const _selEt = document.querySelector('.enemy-select-btn.active')?.dataset?.type || 'assault';
@@ -8360,7 +8386,7 @@ function startGame(shipType) {
     }
     let _briefed = false;
     try { _briefed = localStorage.getItem('darkEchoBriefed') === '1'; } catch (e) {}
-    if (!_briefed && !comDemo && !playReplay) showBriefing();
+    if (!_briefed && !comDemo && !playReplay && !coreMode) showBriefing(); // コア試作は専用の説明 (coreBriefShow) だけ
 }
 
 // ゲームモード選択ボタン
@@ -10764,9 +10790,9 @@ function _partCard(id, btnLabel, onClick, disabled) {
     const P = PARTS[id], d = document.createElement('div');
     const rar = partRarity(id), rk = rar.toLowerCase();
     d.className = 'part-card cat-' + P.cat + (P.rare ? ' rare' : '') + ' rar-' + rk;
-    d.innerHTML = '<div class="pc-art"><img class="pc-img" alt=""><img class="pc-frame" alt="" src="assets/parts/frame_' + (rk === 'ssr' ? 'ssr' : rk) + '.png?v=' + SPRITE_VER + '"><span class="pc-rar">' + rar + '</span><span class="pc-cat"></span>' + (partW(id) > 1 ? '<span class="pc-slot">枠 ' + partW(id) + '</span>' : '') + '' + '</div>'
+    d.innerHTML = '<div class="pc-art"><img class="pc-img" alt=""><img class="pc-frame" alt="" src="assets/webp/parts/frame_' + (rk === 'ssr' ? 'ssr' : rk) + '.webp?v=' + SPRITE_VER + '"><span class="pc-rar">' + rar + '</span><span class="pc-cat"></span>' + (partW(id) > 1 ? '<span class="pc-slot">枠 ' + partW(id) + '</span>' : '') + '' + '</div>'
         + '<div class="pc-name"></div><div class="pc-up"><b>＋</b><span></span></div><div class="pc-down"><b>−</b><span></span></div>';
-    const img = d.querySelector('.pc-img'); img.src = 'assets/parts/part_' + id + '.png?v=' + SPRITE_VER; img.onerror = () => { img.style.display = 'none'; d.querySelector('.pc-art').classList.add('noimg'); };
+    const img = d.querySelector('.pc-img'); img.src = 'assets/webp/parts/part_' + id + '.webp?v=' + SPRITE_VER; img.onerror = () => { img.style.display = 'none'; d.querySelector('.pc-art').classList.add('noimg'); };
     d.querySelector('.pc-cat').textContent = PART_CATS[P.cat];
     d.querySelector('.pc-name').textContent = P.name;
     d.querySelector('.pc-up span').textContent = P.up;
@@ -12000,7 +12026,7 @@ function _syncBoardGuardBtn() {
     if (!_boardGuardBtn) {
         if (typeof document === 'undefined') return;
         _boardGuardBtn = document.createElement('button'); _boardGuardBtn.id = 'board-guard-btn'; _boardGuardBtn.className = 'board-guard-btn';
-        _boardGuardBtn.innerHTML = '<img src="assets/parts/item_guard.png?v=' + SPRITE_VER + '" alt=""><span><b>艦内護衛ドローン</b><small></small></span>';
+        _boardGuardBtn.innerHTML = '<img src="assets/webp/parts/item_guard.webp?v=' + SPRITE_VER + '" alt=""><span><b>艦内護衛ドローン</b><small></small></span>';
         _boardGuardBtn.addEventListener('click', (ev) => { ev.stopPropagation(); if (obsOnly() || playReplay) return; deployDrone('guard'); });
         document.body.appendChild(_boardGuardBtn);
     }
@@ -14352,12 +14378,22 @@ function _tagBox(ctx, x, y, w, h, wm, main, sub, col, a, prog, gate) {
     if (sub) { ctx.font = '10px "Share Tech Mono", Orbitron, monospace'; ctx.globalAlpha = 0.9 * a; ctx.fillStyle = TAG_SUB; ctx.fillText(sub, x + 14 + wm, y + h / 2 + 1); }
 }
 // 画面座標の名札 (自艦リングなど)。anchor: 'center' / 'left' (sx が左端) / 'right' (sx が右端)
+let _ringTags = null; // 自艦リングを描く間だけ {cy, boxes}
 function screenTag(ctx, sx, sy, main, sub, col, a, anchor, prog, gate) {
     ctx.save();
     ctx.font = 'bold 10px Orbitron, sans-serif'; const wm = ctx.measureText(main).width;
     let ws = 0; if (sub) { ctx.font = '10px "Share Tech Mono", Orbitron, monospace'; ws = ctx.measureText(sub).width; }
     const w = 14 + wm + (sub ? 8 + ws : 0), h = 17;
     const x = anchor === 'left' ? sx : anchor === 'right' ? sx - w : sx - w / 2;
+    if (_ringTags) { // 第269弾: 自艦リングの札どうしは重ねない — 先に置いた札 (脅威 → 信号 → 方位の点灯) を避けて、中心から遠い側へ1段ずつずらす
+        const dir = sy >= _ringTags.cy ? 1 : -1;
+        for (let k = 0; k < 6; k++) {
+            const hit = _ringTags.boxes.find(b => x < b.x + b.w + 2 && b.x < x + w + 2 && Math.abs(sy - b.y) < h + 2);
+            if (!hit) break;
+            sy = hit.y + dir * (h + 3);
+        }
+        _ringTags.boxes.push({ x, w, y: sy });
+    }
     _tagBox(ctx, x, sy - h / 2, w, h, wm, main, sub, col, a == null ? 1 : a, prog, gate);
     ctx.restore();
 }
@@ -14389,6 +14425,7 @@ function drawShipRing(ctx) {
     const ringCol = maxGaze > 0.55 ? '#ff6a6a' : maxGaze > 0.2 ? '#ffc070' : '#5fe0c4';
     ctx.save();
     ctx.lineCap = 'round';
+    _ringTags = { cy, boxes: [{ x: cx - R * 0.74 - 82, w: 82, y: cy + R * 0.8 }] }; // 左下の HIGGS n% の場所は空けておく
     // (1) 第40弾: 方位の目盛り — 10°ごとの細い刻み・30°ごとに長く・90°に数字 (小さく控えめに)。内側にもう1本の細い輪
     ctx.strokeStyle = '#7fe8d0';
     ctx.lineWidth = 1;
@@ -14644,6 +14681,7 @@ function drawShipRing(ctx) {
     // (10) 第21弾: 今いる場所の霧と地形 (リングの左下)
     {
         const hh = getHiggsIntensity(player.x, player.y), dbr = getDebrisIntensity(player.x, player.y), stm = getStormIntensity(player.x, player.y), thm = getThermalIntensity(player.x, player.y);
+        _ringTags = null;
         const rows = [['HIGGS ' + Math.round(hh * 100) + '%', hh > 0.5 ? '#5f9bff' : hh > 0.2 ? '#7fb8ff' : '#7fa8d8']]; // 第159弾: ヒッグス濃度は青の HIGGS・磁気嵐は紫の EM
         if (dbr > 0.1) rows.push(['岩石 ' + Math.round(dbr * 100) + '%', '#c8c8b4']);
         if (stm > 0.1) rows.push(['EM ' + Math.round(stm * 100) + '%', '#c07cff']);
@@ -15424,12 +15462,13 @@ function drawBackground(ctx) {
     const vw = cssW / camera.zoom;
     const viewport = viewBounds(), vh = viewport.h;
     const cx = viewport.x, cy = viewport.y;
+    // 第269弾: 滑らかな地形・雲を引き伸ばすだけなので通常の補間で足りる (高品質の補間は全画面だと塗りの時間が約2倍)。艦の絵の縮小は下で 'high' に戻す
+    ctx.imageSmoothingQuality = 'low';
 
     // 宇宙背景テクスチャ (事前生成、ゲーム毎に異なる星雲配置)
     if (!drawMatchSky(ctx)) {
         if (spaceBgCanvas) {
             ctx.imageSmoothingEnabled = true;
-            ctx.imageSmoothingQuality = 'high';
             ctx.drawImage(spaceBgCanvas, 0, 0, FIELD_SIZE, FIELD_SIZE);
             _drawPhotoLayer(ctx, SPRITES.bg_space, 0.025, 1.6, 0.85, 'source-over'); // 第38弾: 描いた遠景 (深い星雲)
             _drawNebula(ctx);      // シャープな星雲パララックス層 (引き伸ばしボケ解消)
@@ -15446,19 +15485,19 @@ function drawBackground(ctx) {
     // (センサー依存型マップ: HIGGS→ヒッグス雲 / OPTIC→デブリ / EM→磁気嵐 / HEAT→熱雲)
     const _mapFade = 0.07; // マップモード時の非対応層のフェード値
     ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
     if (debrisCanvas) {
         ctx.globalAlpha = (!mapMode || sensorsOn.optic) ? 1.0 : _mapFade;
         ctx.drawImage(debrisCanvas, 0, 0, FIELD_SIZE, FIELD_SIZE);
         ctx.globalAlpha = 1;
     }
-    ctx.globalAlpha = (!mapMode || sensorsOn.optic) ? 1.0 : _mapFade; drawBelts(ctx, cx, cy, vw, vh); ctx.globalAlpha = 1; // 第152弾: 岩石帯・残骸帯の絵
-    if (stormCanvas) {
+    ctx.globalAlpha = (!mapMode || sensorsOn.optic) ? 1.0 : _mapFade; ctx.imageSmoothingQuality = 'high'; drawBelts(ctx, cx, cy, vw, vh); ctx.imageSmoothingQuality = 'low'; ctx.globalAlpha = 1; // 第152弾: 岩石帯・残骸帯の絵
+    const _discInView = (arr) => arr.some(m => m.x + m.r * 1.6 > cx && m.x - m.r * 1.6 < cx + vw && m.y + m.r * 1.6 > cy && m.y - m.r * 1.6 < cy + vh); // 第269弾: 画面に無い地形の全面描画を省く
+    if (stormCanvas && _discInView(stormField)) {
         const _sa = (!mapMode || sensorsOn.em) ? 0.82 + Math.sin(Date.now() * 0.006) * 0.12 : _mapFade;
         ctx.save(); ctx.globalAlpha = _sa; ctx.imageSmoothingEnabled = true;
         ctx.drawImage(stormCanvas, 0, 0, FIELD_SIZE, FIELD_SIZE); ctx.restore();
     }
-    if (thermalCanvas) {
+    if (thermalCanvas && _discInView(thermalField)) {
         const _ta = (!mapMode || sensorsOn.heat) ? 0.78 + Math.sin(Date.now() * 0.003 + 2.1) * 0.12 : _mapFade;
         ctx.save(); ctx.globalAlpha = _ta; ctx.imageSmoothingEnabled = true;
         ctx.drawImage(thermalCanvas, 0, 0, FIELD_SIZE, FIELD_SIZE); ctx.restore();
@@ -15471,6 +15510,8 @@ function drawBackground(ctx) {
         ctx.drawImage(bgMistCanvas, 0, 0, FIELD_SIZE, FIELD_SIZE);
         ctx.globalAlpha = 1;
     }
+
+    ctx.imageSmoothingQuality = 'high';
 
     // Sparse coordinate grid (large cells)
     const gridSize = 2000;
@@ -25610,7 +25651,7 @@ const COM_PRESET_DESC = { standard: '偏りのない標準的な動き', aggress
 const COM_AXIS_HINT = { aggression: '積極的に詰めて撃つ', stealth: '静かに動き隠れる', greed: '拠点・部品を取りに行く', caution: '早めに退き身を守る', cunning: '囮・罠・偽装を使う', tech: 'ハック・解析・ソナー', command: 'ドローンの運用', patience: '待つ・焦らず機会を待つ' };
 function _shipCards(side, ship, c) {
     const fac = (c.skin && c.skin[side]) || (side === 'p' ? 'helios' : 'crow');
-    return '<div class="com-ships">' + ['assault', 'stealth', 'carrier'].map(k => '<button class="com-ship' + (ship === k ? ' on' : '') + '" data-act="ship" data-v="' + k + '"><img src="assets/f2_' + fac + '_' + k + '.png?v=' + SPRITE_VER + '" alt=""><b>' + SHIP_JP[k] + '</b><small>' + COM_SHIP_DESC[k] + '</small></button>').join('') + '</div>';
+    return '<div class="com-ships">' + ['assault', 'stealth', 'carrier'].map(k => '<button class="com-ship' + (ship === k ? ' on' : '') + '" data-act="ship" data-v="' + k + '"><img src="assets/webp/f2_' + fac + '_' + k + '.webp?v=' + SPRITE_VER + '" alt=""><b>' + SHIP_JP[k] + '</b><small>' + COM_SHIP_DESC[k] + '</small></button>').join('') + '</div>';
 }
 // 第205弾: カテゴリごとの「ランダムから除外」チップ (ON=固定・このカテゴリだけ手動設定を使う) / 積み込み・スキルの「性格に合わせる」チップ
 function _rexChip(side, cat) {
@@ -25763,6 +25804,7 @@ function openMatchSetup(mode) {
     comCfg.pCtl = comCfg.pCtl === 'com' ? 'com' : 'human';
     if (comCfg.pCtl !== 'com') comCfg.cap = false;
     _renderComCfg();
+    { const k = comCfg.skin || {}; preloadSprites(k.p || 'helios', k.e || 'crow'); }
     document.getElementById('com-overlay').classList.remove('hidden');
     sfxUI('ui_panel_open');
 }
@@ -25829,7 +25871,7 @@ function exitComDemo() { location.reload(); }
         else if (act === 'pmatch') { comCfg.personaMatch = comCfg.personaMatch || { p: {}, e: {} }; const m = comCfg.personaMatch[side] = comCfg.personaMatch[side] || { loadout: true, skill: true }; m[v] = m[v] === false; }
         else if (act === 'ctl') { comCfg.pCtl = (v === 'com' || v === 'cap') ? 'com' : 'human'; comCfg.cap = v === 'cap'; }
         else if (act === 'draftman') comCfg.draftManual = !comCfg.draftManual;
-        else if (act === 'skin') { comCfg.skin = Object.assign({ p: 'helios', e: 'crow' }, comCfg.skin); comCfg.skin[side] = v; }
+        else if (act === 'skin') { comCfg.skin = Object.assign({ p: 'helios', e: 'crow' }, comCfg.skin); comCfg.skin[side] = v; preloadSprites(v); }
         else if (act === 'skopen') _comSkOpen = !_comSkOpen;
         else if (act === 'sktab') _comSkGrp = v;
         else if (act === 'skill' || act === 'skall' || act === 'skgrp') {
@@ -26208,7 +26250,8 @@ function xoInfoSource() {
         const p = clampToMapCircle(player.x + Math.cos(it.ang) * 8000, player.y + Math.sin(it.ang) * 8000, 1500);
         return { x: p.x, y: p.y, d: 8000, why: 'コロニー情報 — 敵は方位' + compassDeg(it.ang) + '°±' + Math.round(it.aHW * 180 / Math.PI) + '°。2つ目のコロニーは遠い (' + Math.round(bd / 1000) + 'k u) — 方角へ寄って聴け' };
     }
-    if (best) return { x: best.x, y: best.y, d: bd, why: (best._pObs === 'enemy' ? '敵のコロニーを奪え' : '手掛かりなし — コロニーを占有せよ') + ' (占有' + coloniesOwned('player') + 'つ: 1つごとに演算力+' + ANA_COLONY + '・解析が速く・遠く弱い信号も解析できる)' };
+    if (best) return { x: best.x, y: best.y, d: bd, why: coreMode ? (best._pObs === 'enemy' ? '敵のコロニーを奪えば点が逆転する' : 'コロニーを占有して点を稼げ — 1つで毎秒1点') // 第269弾: コア試作は点数で言う
+        : best._pObs === 'enemy' ? '敵のコロニーを奪え — 解析が速くなる' : '手掛かりなし — コロニーを占有せよ (補給と解析の演算力)' };
     for (const n of resourceNodes) { if (n.owner === 'player') continue; const d = Math.hypot(n.x - player.x, n.y - player.y); if (d < bd) { bd = d; best = n; } }
     if (best) return { x: best.x, y: best.y, d: bd, why: '手掛かりなし — ノードを取れば聴音局になる (周囲' + NODE_RELAY_RANGE + 'uを聴く)' };
     return null;
@@ -26529,7 +26572,20 @@ let _fpsLastTime = 0, _fpsFrameCount = 0, _fpsDisplay = 0;
 let _rcTick = 0;
 function _gameSpeedChanged() { updateZoomFab(); }
 let _hitStop = 0; // 奇襲命中時のヒットストップ (ロジックだけ数フレーム止めて描画は続ける)
+// 第269弾: 1描画=1歩だったので、120Hzの画面では2倍速・30fpsの端末では半分の速さで進んでいた。
+//   1歩=1/60秒として経過した実時間の分だけ進める。描画は毎秒60回まで (速い画面でも同じ見え方・電池の節約)
+const FRAME_MS = 1000 / 60;
+let _loopNext = 0, _loopLast = 0;
+function loopFrames(now) { // 前の描画から何歩ぶん経ったか。0 = 今回は描かない
+    if (now < _loopNext - 3) return 0;
+    _loopNext = now - _loopNext > 50 ? now + FRAME_MS : _loopNext + FRAME_MS;
+    const f = _loopLast ? (now - _loopLast) / FRAME_MS : 1;
+    _loopLast = now;
+    return Math.min(4, f); // 15fpsより重い時や画面を離れていた時は、追いかけずにゆっくり進める
+}
 function gameLoop() {
+    const frames = loopFrames(performance.now());
+    if (!frames) { requestAnimationFrame(gameLoop); return; }
     try {
         if (_hitStop > 0) _hitStop--;
         else if (!gamePaused && !userPaused && !_uiPause && !_orientPaused && !_draft) { // 第32弾: 部品を選んでいる間は止める
@@ -26538,9 +26594,9 @@ function gameLoop() {
             if (_capDec) capTick(Math.min(0.1, (t0 - (_capLastT || t0)) / 1000));
             _capLastT = t0;
             const speed = capEffectiveSpeed();
-            _speedAcc += speed;
+            _speedAcc += speed * frames;
             let n = 0;
-            while (_speedAcc >= 1) {
+            while (_speedAcc >= 0.5) { // 四捨五入 (描画の揺れで 0歩・2歩 が交互に出ないように。余りは次へ)
                 stepWorld(); _speedAcc -= 1; n++;
                 if (capEffectiveSpeed() < speed) { _speedAcc = 0; break; }
                 if (n >= 1 && performance.now() - t0 > 24) { _speedAcc = 0; break; }
