@@ -15,7 +15,7 @@
     const badge = () => document.getElementById('view3d-label');
     function sync() {
         const el = badge();
-        if (el) el.textContent = pending && wanted ? '3D 読込中…' : active ? '3D 試験中 · 押すと2D' : '2D · 押すと3D';
+        if (el) el.textContent = pending && wanted ? '読込中' : active ? '2Dへ' : '3Dへ';
         const mm = document.getElementById('minimapCanvas');
         if (mm) {
             mm.setAttribute('aria-label', active ? '2D表示に戻す' : '試験的な3D表示に切り替える');
@@ -37,7 +37,7 @@
         if (!wanted) { active = false; sync(); return false; }
         if (renderer) { active = true; sync(); return true; }
         if (!pending) {
-            pending = import('./view3d-renderer.js?v=20261128-world1')
+            pending = import('./view3d-renderer.js?v=20261225-n270')
                 .then(m => m.createRenderer({ onFailure: fail }));
         }
         sync();

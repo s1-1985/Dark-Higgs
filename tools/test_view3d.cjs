@@ -3,7 +3,11 @@ const game=fs.readFileSync('prototype/game.js','utf8');
 const base=cp.execFileSync('git',['show','495176747a66eea614d6308f429b2b4d2c3e72d5:prototype/game.js'],{encoding:'utf8',maxBuffer:5e6});
 function fragment(s,a,b){const i=s.indexOf(a),j=s.indexOf(b,i+1);assert(i>=0&&j>i);return s.slice(i,j)}
 // 第263弾（PR #364）との差分は、コアで発砲光だけを見た場合に艦影を描かない変更のみ。
-assert.equal(fragment(game,'function stepWorld(', 'let _rfc ='),fragment(base,'function stepWorld(', 'let _rfc ='));
+// 第269弾: 勝敗の表示だけの変更 (全モードで中央に結果を出す) を差し引く。戦闘の処理は一致すること
+let baseStep=fragment(base,'function stepWorld(', 'let _rfc =');
+for(const [a,b] of [["                if (coreMode) coreResultShow(true, allEnemiesDown ? '敵艦を撃沈' : coreScore.p","                coreResultShow(true, allEnemiesDown ? '敵艦を撃沈' : !coreMode ? '全コロニーを占有' : coreScore.p"],
+  ["                if (!coreMode) showSectorClear(bonus); // 第256弾: コア試作は中央の結果表示だけ\n",""]]){assert.equal(baseStep.split(a).length,2);baseStep=baseStep.replace(a,()=>b);}
+assert.equal(fragment(game,'function stepWorld(', 'let _rfc ='),baseStep);
 assert.equal(fragment(game,'    draw(ctx) {\n        // 第16弾: 敵の艦影', '    drawSensorTrace('),fragment(base,'    draw(ctx) {\n        // 第16弾: 敵の艦影','    drawSensorTrace(').replace('this.inVision || this.fireFlashTimer > 0 || this._dying','this.inVision || (!coreMode && this.fireFlashTimer > 0) || this._dying'));
 const sandbox={window:{},document:{getElementById:()=>null},console:{warn(){}}};vm.createContext(sandbox);vm.runInContext(fs.readFileSync('prototype/view3d.js','utf8'),sandbox);
 assert.equal(sandbox.window.Experimental3D.isActive(),false,'2D must remain the startup default');

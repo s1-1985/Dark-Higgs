@@ -14,7 +14,7 @@
     <link rel="manifest" href="manifest.webmanifest?v=165">
     <meta name="theme-color" content="#020a06">
     <!-- ?v= は game.js/style.css を変更するたびに必ず更新する (キャッシュバスティング) -->
-    <link rel="stylesheet" href="style.css?v=20261214-n266">
+    <link rel="stylesheet" href="style.css?v=20261225-n270">
     <link
         href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Share+Tech+Mono&family=Inter:wght@300;400;600&display=swap"
         rel="stylesheet">
@@ -86,7 +86,7 @@
             <div id="hud-left">
                 <div id="minimap-container">
                     <canvas id="minimapCanvas" tabindex="0" role="button" aria-label="試験的な3D表示に切り替える" aria-pressed="false"></canvas>
-                    <span id="view3d-label" aria-live="polite">2D · 押すと3D</span>
+                    <span id="view3d-label" aria-live="polite">3Dへ</span>
                     <div class="minimap-overlay">
                     </div>
                 </div>
@@ -124,16 +124,16 @@
             <!-- 右列: 行動 (第27弾: 航法・追跡・射撃は撤去 — 追跡=リング/推定円をタップ・射撃=地図を長押し) -->
             <div id="hud-right">
                 <button class="hud-act" data-group="nav" title="航法 (第27弾で撤去: 停止は長押しメニュー・追従は「◎ 自艦」・自動攻撃はメニュー・倍速は右下)" style="display:none">
-                    <img src="assets/icon_nav.png" alt="" class="abar-icon"><span>航法</span>
+                    <img src="assets/webp/icon_nav.webp?v=20261225a" alt="" class="abar-icon"><span>航法</span>
                 </button>
                 <button class="hud-act" data-group="ew" id="abar-grp-ew" title="電子戦 — ハック波 (相手の艦に侵入して機能を止める)・断線パルス・ジャミング (潜航型)">
-                    <img src="assets/icon_ew.png" alt="" class="abar-icon"><span>電子戦</span>
+                    <img src="assets/webp/icon_ew.webp?v=20261225a" alt="" class="abar-icon"><span>電子戦</span>
                 </button>
                 <button class="hud-act" data-group="drone" id="abar-grp-drone" title="搭載 — 戦闘機・砲台・Techなど (完成品はすぐ出せる / 資材は組み立て)">
-                    <img src="assets/icon_drone.png" alt="" class="abar-icon"><span>搭載</span><em class="abar-cargo"></em>
+                    <img src="assets/webp/icon_drone.webp?v=20261225a" alt="" class="abar-icon"><span>搭載</span><em class="abar-cargo"></em>
                 </button>
                 <button class="hud-act" data-group="scan" id="abar-scan" title="索敵 — ソナー出力(弱/中/強)のトグルと、全周囲・指向性ソナー (今の出力で打つ)">
-                    <img src="assets/icon_scan.png" alt="" class="abar-icon"><span>索敵</span>
+                    <img src="assets/webp/icon_scan.webp?v=20261225a" alt="" class="abar-icon"><span>索敵</span>
                 </button>
                 <button class="hud-act" id="abar-silent" onclick="cycleStance()" title="出力 — 潜航(静か) / 巡航 / 全速(速い・うるさい) (S)">
                     <i class="ico" style="--ico:url(assets/icons/icon_stance.png)"></i>
@@ -157,7 +157,7 @@
                     <span id="abar-track-label">追跡</span>
                 </button>
                 <button class="hud-act hud-fire" id="abar-fire" onclick="issueFireOrder()" title="射撃 (第27弾で撤去: 地図を長押し→射撃 / キーF)" style="display:none">
-                    <img src="assets/icon_atk.png" alt="" class="abar-icon">
+                    <img src="assets/webp/icon_atk.webp?v=20261225a" alt="" class="abar-icon">
                     <span id="abar-fire-label">射撃</span>
                 </button>
             </div>
@@ -374,6 +374,8 @@
                 <div class="cb-grp" data-k="prio"><span class="cb-lab">優先</span><button data-v="attack" title="射角に入れて撃ち続ける">攻撃</button><button data-v="evade" title="相手の射角から外れる・近づくミサイルを横へかわす">回避</button></div>
                 <div class="cb-grp cb-target" id="cb-target"><span class="cb-lab">目標</span><span id="cb-tname">—</span><button id="cb-prev" title="前の目標 (Shift+Tab)">◀</button><button id="cb-next" title="次の目標 (Tab) — 敵艦・艦載機・推定円を順に">▶</button><button id="cb-fire" title="ロックした目標へ撃つ (推定なら推定点へ・F)">撃つ</button><button id="cb-clear" title="ロック解除 (自動で最寄りを狙う)">解除</button></div>
                 <span id="cb-state"></span>
+                <div id="cb-coast" hidden><span id="cb-course"></span><button id="cb-keep" title="惰性航行のまま機関の停止を維持する、または再点火する">停止を維持</button></div>
+                <div id="cb-flash" hidden><span id="cb-light"></span><button id="cb-reply" hidden title="艦影は未確認。最後の発光点に魚雷を1発撃つ">光点へ魚雷</button></div>
             </div>
             <!-- 第36弾: GENの詳細設定 (MT) — 各ゲイン0〜200%・合計の上限なし -->
             <div id="mt-panel" class="hidden">
@@ -515,8 +517,7 @@
             <div id="docking-menu" class="hidden">
                 <div class="dock-window">
                     <div class="dock-header">
-                        <h2>STATION SERVICES</h2>
-                        <span class="credits-info">保有クレジット: <span id="dock-credits">0</span> CR</span>
+                        <h2>ドック</h2>
                     </div>
 
                     <div class="dock-body">
@@ -534,7 +535,7 @@
 
                         <div class="service-card">
                             <h3>積み込み・補給</h3>
-                            <p>ドッキングすると積み荷は積み込み計画どおりに補充される。<span id="dock-cargo-sum"></span></p>
+                            <p>積み込み計画を変えるとその場で積み替える。コロニーの補給は弾と資材だけ (同じコロニーは5分後にまた使える)。<span id="dock-cargo-sum"></span></p>
                             <button class="btn btn-info" id="btn-dock-loadout">積み込みを変更</button>
                         </div>
 
@@ -594,7 +595,7 @@
                     <div id="lobby-slides"></div>
                     <div class="lobby-hero-fade"></div>
                     <div class="lobby-hero-inner">
-                        <img class="lobby-logo-img" src="assets/title_logo.png?v=163" alt="DARK ECHO" onerror="this.style.display='none';document.getElementById('lobby-logo-text').style.display='block'">
+                        <img class="lobby-logo-img" src="assets/webp/title_logo.webp?v=20261225a" alt="DARK ECHO" onerror="this.style.display='none';document.getElementById('lobby-logo-text').style.display='block'">
                         <h1 class="lobby-logo" id="lobby-logo-text" style="display:none">DARK <span>ECHO</span></h1>
                     </div>
                 </div>
@@ -611,22 +612,21 @@
 
                     <!-- ゲームモード選択 -->
                     <div class="mode-select">
-                        <div class="mode-label">タップして試合の設定へ</div>
                         <div class="mode-cards">
-                            <div class="mode-card active" id="mode-card-br" data-mode="br">
-                                <img src="assets/icon_atk.png" alt="" class="mode-icon-img">
+                            <div class="mode-card active" id="mode-card-br" data-mode="br" role="button" tabindex="0">
+                                <i class="ico mode-ico" style="--ico:url(assets/icons/icon_attack.png)"></i>
                                 <div class="mode-name">バトルロワイアル</div>
-                                <div class="mode-desc">相手を先に殲滅した方の勝ち</div><div class="mode-go">▶</div>
+                                <div class="mode-desc">霧に潜む敵艦を沈めれば勝ち</div><div class="mode-go">▶</div>
                             </div>
-                            <div class="mode-card" id="mode-card-sd" data-mode="sd">
-                                <img src="assets/icon_ew.png" alt="" class="mode-icon-img">
-                                <div class="mode-name">サーチ&amp;デストロイ</div>
-                                <div class="mode-desc">全コロニーをハック、または相手を殲滅</div><div class="mode-go">▶</div>
+                            <div class="mode-card" id="mode-card-sd" data-mode="sd" role="button" tabindex="0">
+                                <i class="ico mode-ico" style="--ico:url(assets/icons/icon_pulse.png)"></i>
+                                <div class="mode-name">サーチ＆デストロイ</div>
+                                <div class="mode-desc">全コロニーの占有か、敵艦の撃沈で勝ち</div><div class="mode-go">▶</div>
                             </div>
-                            <div class="mode-card" id="mode-card-core" data-mode="core">
-                                <img src="assets/icon_atk.png" alt="" class="mode-icon-img">
-                                <div class="mode-name">コア試作</div>
-                                <div class="mode-desc">先に見つけて先手を打つ — 中央の拠点で点を稼ぐ (試作)</div><div class="mode-go">▶</div>
+                            <div class="mode-card" id="mode-card-core" data-mode="core" role="button" tabindex="0">
+                                <i class="ico mode-ico" style="--ico:url(assets/icons/icon_dirsonar.png)"></i>
+                                <div class="mode-name">コア試作<small>試作</small></div>
+                                <div class="mode-desc">先に見つけて先に撃つ。拠点の点数で決着 (約15分)</div><div class="mode-go">▶</div>
                             </div>
                         </div>
                     </div>
@@ -635,14 +635,14 @@
                     <div class="enemy-select" style="margin-bottom:18px;display:none">
                         <div class="mode-label" style="margin-bottom:8px;">敵艦種</div>
                         <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
-                            <button class="btn btn-small enemy-select-btn active" data-type="assault" style="border-color:#00ffaa;"><img src="assets/enemy_destroyer.png" alt="" class="enemy-thumb">攻撃型<br><span class="enemy-sub">高耐久・重装甲</span></button>
-                            <button class="btn btn-small enemy-select-btn" data-type="stealth"><img src="assets/enemy_corvette.png" alt="" class="enemy-thumb">潜航型<br><span class="enemy-sub">高速・ステルス</span></button>
-                            <button class="btn btn-small enemy-select-btn" data-type="carrier"><img src="assets/enemy_carrier.png" alt="" class="enemy-thumb">空母型<br><span class="enemy-sub">大型・ドローン</span></button>
+                            <button class="btn btn-small enemy-select-btn active" data-type="assault" style="border-color:#00ffaa;"><img src="assets/webp/enemy_destroyer.webp?v=20261225a" alt="" class="enemy-thumb">攻撃型<br><span class="enemy-sub">高耐久・重装甲</span></button>
+                            <button class="btn btn-small enemy-select-btn" data-type="stealth"><img src="assets/webp/enemy_corvette.webp?v=20261225a" alt="" class="enemy-thumb">潜航型<br><span class="enemy-sub">高速・ステルス</span></button>
+                            <button class="btn btn-small enemy-select-btn" data-type="carrier"><img src="assets/webp/enemy_carrier.webp?v=20261225a" alt="" class="enemy-thumb">空母型<br><span class="enemy-sub">大型・ドローン</span></button>
                         </div>
                     </div>
                     <div class="ship-cards" style="display:none">
                         <div class="ship-card" id="card-assault">
-                            <img class="ship-card-img" src="assets/ship_assault.png" alt="攻撃型">
+                            <img class="ship-card-img" src="assets/webp/ship_assault.webp?v=20261225a" alt="攻撃型">
                             <div class="ship-name">攻撃型</div>
                             <div class="ship-desc">高耐久・複数同時発射<br>正面突破の重装甲艦</div>
                             <div class="ship-stats">
@@ -657,7 +657,7 @@
                             <button class="btn btn-primary ship-select-btn" data-type="assault">選択して出撃</button>
                         </div>
                         <div class="ship-card" id="card-stealth">
-                            <img class="ship-card-img" src="assets/ship_stealth.png" alt="潜航型">
+                            <img class="ship-card-img" src="assets/webp/ship_stealth.webp?v=20261225a" alt="潜航型">
                             <div class="ship-name">潜航型</div>
                             <div class="ship-desc">極低耐久・最高速度<br>ヒッグス雲への完全潜伏</div>
                             <div class="ship-stats">
@@ -672,7 +672,7 @@
                             <button class="btn btn-primary ship-select-btn" data-type="stealth">選択して出撃</button>
                         </div>
                         <div class="ship-card" id="card-carrier">
-                            <img class="ship-card-img" src="assets/ship_carrier.png" alt="空母型">
+                            <img class="ship-card-img" src="assets/webp/ship_carrier.webp?v=20261225a" alt="空母型">
                             <div class="ship-name">空母型</div>
                             <div class="ship-desc">中耐久・ドローン展開<br>戦場支配型の建設艦</div>
                             <div class="ship-stats">
@@ -706,14 +706,21 @@
             <div id="briefing-overlay" class="hidden">
                 <div class="brief-box">
                     <div class="brief-title">作戦要領 <span>HOW TO HUNT</span></div>
-                    <div class="brief-lead">霧の中に敵艦が1隻。互いに見えない。<b>先に見つけて撃った方が勝つ。</b>答えは誰も教えてくれない — 聴いた方位から自分で推理する。</div>
+                    <div class="brief-lead"><b>先に見つけて、先に撃つ。</b>霧の中に敵艦が1隻。互いに見えない。</div>
                     <ol class="brief-steps">
-                        <li><b class="bs-1">聴く</b>左の色つきバーが受信、斜線が<em>自艦放射</em>。帯域をタップして感度を変更。白線を超えた信号に<em>同調</em>すると方位が取れる。</li>
-                        <li><b class="bs-2">測る</b>自艦リングの点か地図の推定円を<em>タップして追跡</em>し、方位を記録。<em>場所を変えて</em>聴くと方位線が交わり推定円が出る。交わらない=相手が動いている。止まって聴くと方位が鋭くなる。</li>
-                        <li><b class="bs-3">撃つ</b>推定円を<em>長押し→射撃</em>。円が小さいほど当たる (見込み%はAIが言う)。針路が読めると推定円に<em>矢印</em>が出て、射撃は弾が届く時の<em>見越し点</em>を狙う。外れれば「そこには居ない」と分かるが、<em>撃った位置を教える</em>。ソナーは正確だが遠くまで聞かれる。</li>
-                        <li><b class="bs-4">消える</b>出力を<em>潜航</em>へ。ヒッグスの霧は音を隠すが、動けば<em>航跡が90秒残り</em>、敵はそれを辿ってくる (HIGGS帯で相手の航跡も見える)。見つかったら右列の<em>離脱</em>: 閃光で目を潰す→噴射で距離を取る→<em>機関停止</em>で音を消して漂う。ドローンや艦載機が飛び交う所・嵐・熱雲・岩礁に紛れると見分けにくい (<em>混信</em>)。</li>
+                        <li><b class="bs-1">動く</b><span>地図を<em>長押し →「移動」</em>。まず近いコロニー (地図の◇) へ。</span></li>
+                        <li><b class="bs-2">聴く</b><span>左の帯域バーを<em>タップ</em>して感度を上げる。白線を超えると方位が取れる。</span></li>
+                        <li><b class="bs-3">測って撃つ</b><span>信号を<em>タップで追跡</em>。場所を変えて聴くと円が縮む。円を<em>長押し →「射撃」</em>。</span></li>
+                        <li><b class="bs-4">消える</b><span>撃てば居場所が知れる。右列の<em>出力を潜航</em>へ、危なければ<em>離脱</em>。</span></li>
                     </ol>
-                    <div class="brief-tip">自艦の周りのリング: 0°=上・時計回り。ログやAIが言った方位はリング上で光る。青緑の縁(有視界)の内側に入った敵ははっきり見える — 縁の大きさは自艦の居る場所のヒッグス濃度で変わる。<br>ノードの近くに5秒留まると制圧 (資材+聴音局)、コロニーは8秒で占有 (補給1回・聴音局・解析の演算力)。右列の「搭載」で戦闘機・砲台・Techなど — 完成品はすぐ出せ、資材は組み立てに時間とEMがかかる。<br>AIは状況を読み上げるだけ — 決めるのはあなた (AIの配分が高いほど助言が速く細かい)。移動はフィールドを長押し →「移動」。ドラッグで見回し、ピンチか右下の＋−で拡大縮小。</div>
+                    <details class="brief-more"><summary>くわしく</summary><ul>
+                        <li>外れた射撃は「そこには居ない」という手掛かりになる。ソナーは正確な位置が出るが、反応距離の1.5倍先まで聞かれる。</li>
+                        <li>動けば航跡が残り、敵はそれを辿る。霧・磁気嵐・熱雲・岩石帯は、帯域ごとに信号を隠す。</li>
+                        <li>コロニーは600u以内に8秒で占有 (1回の補給・聴音局・解析の演算力)。ノードは450u以内に5秒 (資材・聴音局)。</li>
+                        <li>自艦のリングは方位の目盛り (0°=上・時計回り)。AIが言った方位はリングの上で光る。</li>
+                        <li>「搭載」の完成品はすぐ出せる。資材からの組み立ては時間がかかり、電磁波が漏れる。</li>
+                        <li>ドラッグで見回し、ピンチか右下の丸ボタンで拡大縮小・倍速。AIは状況を読み上げるだけで、決めるのは艦長。</li>
+                    </ul></details>
                     <button class="btn btn-primary" id="btn-brief-ok">了解 — 出撃</button>
                 </div>
             </div>
@@ -810,18 +817,13 @@
             <!-- Game Over Overlay -->
             <div id="game-over-overlay" class="hidden">
                 <div class="game-over-box">
-                    <div class="go-title">SHIP DESTROYED</div>
-                    <div class="go-sub">艦体が限界を超え崩壊しました</div>
-                    <div class="go-stats">
-                        <div>セクター到達: <span id="go-sector">1</span></div>
-                        <div>敵撃墜数: <span id="go-kills">0</span></div>
-                        <div>残存クレジット: <span id="go-credits">0</span> CR</div>
-                        <div id="go-report" style="margin-top:6px;font-size:11px;color:#7fd8bb;line-height:1.6;"></div>
-                        <div id="go-cause"></div>
+                    <div class="go-title">敗北 <span>SHIP DESTROYED</span></div>
+                    <div id="go-cause"></div>
+                    <div id="go-report" class="cr-g"></div>
+                    <div class="go-btns">
+                        <button class="btn btn-info" id="btn-replay-go">試合の記録を見る</button>
+                        <button class="btn btn-primary" id="btn-restart">タイトルへ ▶</button>
                     </div>
-                    <div class="go-note">再起動後、クレジットの50%が引き継がれます。</div>
-                    <button class="btn btn-info" id="btn-replay-go">試合の記録を見る</button>
-                    <button class="btn btn-primary" id="btn-restart">緊急再起動 (RESTART)</button>
                 </div>
             </div>
 
@@ -833,7 +835,7 @@
                 <!-- 第172弾 (オーナー「メニューが縦長で使いづらい・進行停止で画面全面に」): 全画面・グループ分けのグリッド・開いている間は進行停止 -->
                 <div class="mm-top">
                     <div class="mm-header">COMMAND</div>
-                    <div class="mm-info"><span id="mm-sector" class="mm-row">セクター: 1</span><span id="mm-credits" class="mm-row">クレジット: 0 SCR</span><span class="mm-pause">◼ 進行停止中</span></div>
+                    <div class="mm-info"><span class="mm-pause">◼ 進行停止中</span></div>
                     <button class="btn btn-primary mm-resume" id="mm-close">▶ 再開</button>
                 </div>
                 <div class="mm-body">
@@ -933,9 +935,9 @@
     })();
     </script>
     <div id="speed-picker" role="group" aria-label="倍速を選ぶ" hidden></div>
-    <script src="view3d.js?v=20261128-world1"></script>
-    <script src="sprite-stack.js?v=20261127c246"></script>
-    <script src="game.js?v=20261214-n266"></script>
+    <script src="view3d.js?v=20261225-n270"></script>
+    <script src="sprite-stack.js?v=20261225-n270"></script>
+    <script src="game.js?v=20261225-n270"></script>
     <script>
     // アイコンボタン ↔ hidden select の同期
     function setupIconSelect(groupId, selectId) {

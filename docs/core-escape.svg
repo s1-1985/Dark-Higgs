@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="402" viewBox="0 0 900 402">
+<title>反撃開始後60秒間の目視状態。標準512と攻撃型501の変更前後</title>
+<rect width="900" height="402" rx="12" fill="#101f30"/>
+<g font-family="Noto Sans CJK JP, sans-serif" font-size="15" fill="#d5e4ef">
+<text x="28" y="38" font-size="22" font-weight="700">反撃から60秒間の目視状態</text>
+<rect x="344" y="24" width="14" height="14" fill="#070f19" stroke="#748aa1" />
+<text x="365" y="38">双方見えず</text>
+<rect x="482" y="24" width="14" height="14" fill="#42d0c2" stroke="#748aa1" />
+<text x="503" y="38">自艦だけ目視</text>
+<rect x="632" y="24" width="14" height="14" fill="#ffc563" stroke="#748aa1" />
+<text x="653" y="38">敵だけ目視</text>
+<rect x="764" y="24" width="14" height="14" fill="#ef7971" stroke="#748aa1" />
+<text x="785" y="38">相互目視</text>
+<text x="28" y="81" font-size="17" font-weight="700">標準同士　512</text>
+<text x="28" y="128">第267弾</text>
+<rect x="100.000" y="106" width="193.589" height="30" fill="#ef7971" />
+<rect x="293.589" y="106" width="5.489" height="30" fill="#ffc563" />
+<rect x="299.078" y="106" width="28.711" height="30" fill="#ef7971" />
+<rect x="327.789" y="106" width="1.900" height="30" fill="#ffc563" />
+<rect x="329.689" y="106" width="151.367" height="30" fill="#ef7971" />
+<rect x="481.056" y="106" width="8.233" height="30" fill="#ffc563" />
+<rect x="489.289" y="106" width="167.411" height="30" fill="#ef7971" />
+<rect x="656.700" y="106" width="8.444" height="30" fill="#ffc563" />
+<rect x="665.144" y="106" width="194.856" height="30" fill="#ef7971" />
+<text x="28" y="172">第268弾</text>
+<rect x="100.000" y="150" width="13.089" height="30" fill="#ef7971" />
+<rect x="113.089" y="150" width="88.667" height="30" fill="#070f19" />
+<rect x="201.756" y="150" width="12.878" height="30" fill="#ef7971" />
+<rect x="214.633" y="150" width="97.956" height="30" fill="#ffc563" />
+<rect x="312.589" y="150" width="186.833" height="30" fill="#ef7971" />
+<rect x="499.422" y="150" width="2.956" height="30" fill="#42d0c2" />
+<rect x="502.378" y="150" width="38.000" height="30" fill="#070f19" />
+<rect x="540.378" y="150" width="0.422" height="30" fill="#42d0c2" />
+<rect x="540.800" y="150" width="98.167" height="30" fill="#ef7971" />
+<rect x="638.967" y="150" width="0.211" height="30" fill="#ffc563" />
+<rect x="639.178" y="150" width="0.633" height="30" fill="#070f19" />
+<rect x="639.811" y="150" width="52.567" height="30" fill="#42d0c2" />
+<rect x="692.378" y="150" width="167.622" height="30" fill="#ef7971" />
+<path d="M100 101v84" stroke="#cfdfed" stroke-opacity=".4" stroke-dasharray="3 4"/>
+<text x="100" y="204" fill="#a6c3da" text-anchor="middle">0秒</text>
+<path d="M226.66666666666669 101v84" stroke="#cfdfed" stroke-opacity=".4" stroke-dasharray="3 4"/>
+<text x="226.66666666666669" y="204" fill="#a6c3da" text-anchor="middle">10秒</text>
+<path d="M353.33333333333337 101v84" stroke="#cfdfed" stroke-opacity=".4" stroke-dasharray="3 4"/>
+<text x="353.33333333333337" y="204" fill="#a6c3da" text-anchor="middle">20秒</text>
+<path d="M480 101v84" stroke="#cfdfed" stroke-opacity=".4" stroke-dasharray="3 4"/>
+<text x="480" y="204" fill="#a6c3da" text-anchor="middle">30秒</text>
+<path d="M606.6666666666667 101v84" stroke="#cfdfed" stroke-opacity=".4" stroke-dasharray="3 4"/>
+<text x="606.6666666666667" y="204" fill="#a6c3da" text-anchor="middle">40秒</text>
+<path d="M733.3333333333334 101v84" stroke="#cfdfed" stroke-opacity=".4" stroke-dasharray="3 4"/>
+<text x="733.3333333333334" y="204" fill="#a6c3da" text-anchor="middle">50秒</text>
+<path d="M860 101v84" stroke="#cfdfed" stroke-opacity=".4" stroke-dasharray="3 4"/>
+<text x="860" y="204" fill="#a6c3da" text-anchor="middle">60秒</text>
+<text x="28" y="245" font-size="17" font-weight="700">攻撃型同士　501</text>
+<text x="28" y="292">第267弾</text>
+<rect x="100.000" y="270" width="25.756" height="30" fill="#ef7971" />
+<rect x="125.756" y="270" width="49.822" height="30" fill="#ffc563" />
+<rect x="175.578" y="270" width="89.933" height="30" fill="#ef7971" />
+<rect x="265.511" y="270" width="69.667" height="30" fill="#42d0c2" />
+<rect x="335.178" y="270" width="31.667" height="30" fill="#ef7971" />
+<rect x="366.844" y="270" width="69.667" height="30" fill="#42d0c2" />
+<rect x="436.511" y="270" width="31.667" height="30" fill="#ef7971" />
+<rect x="468.178" y="270" width="69.667" height="30" fill="#42d0c2" />
+<rect x="537.844" y="270" width="31.667" height="30" fill="#ef7971" />
+<rect x="569.511" y="270" width="69.667" height="30" fill="#42d0c2" />
+<rect x="639.178" y="270" width="31.667" height="30" fill="#ef7971" />
+<rect x="670.844" y="270" width="69.667" height="30" fill="#42d0c2" />
+<rect x="740.511" y="270" width="31.667" height="30" fill="#ef7971" />
+<rect x="772.178" y="270" width="69.667" height="30" fill="#42d0c2" />
+<rect x="841.844" y="270" width="18.156" height="30" fill="#ef7971" />
+<text x="28" y="336">第268弾</text>
+<rect x="100.000" y="314" width="4.856" height="30" fill="#ef7971" />
+<rect x="104.856" y="314" width="20.900" height="30" fill="#42d0c2" />
+<rect x="125.756" y="314" width="88.667" height="30" fill="#ef7971" />
+<rect x="214.422" y="314" width="24.911" height="30" fill="#42d0c2" />
+<rect x="239.333" y="314" width="23.644" height="30" fill="#ef7971" />
+<rect x="262.978" y="314" width="32.722" height="30" fill="#ffc563" />
+<rect x="295.700" y="314" width="7.389" height="30" fill="#070f19" />
+<rect x="303.089" y="314" width="25.122" height="30" fill="#ffc563" />
+<rect x="328.211" y="314" width="531.789" height="30" fill="#ef7971" />
+<path d="M100 265v84" stroke="#cfdfed" stroke-opacity=".4" stroke-dasharray="3 4"/>
+<text x="100" y="368" fill="#a6c3da" text-anchor="middle">0秒</text>
+<path d="M226.66666666666669 265v84" stroke="#cfdfed" stroke-opacity=".4" stroke-dasharray="3 4"/>
+<text x="226.66666666666669" y="368" fill="#a6c3da" text-anchor="middle">10秒</text>
+<path d="M353.33333333333337 265v84" stroke="#cfdfed" stroke-opacity=".4" stroke-dasharray="3 4"/>
+<text x="353.33333333333337" y="368" fill="#a6c3da" text-anchor="middle">20秒</text>
+<path d="M480 265v84" stroke="#cfdfed" stroke-opacity=".4" stroke-dasharray="3 4"/>
+<text x="480" y="368" fill="#a6c3da" text-anchor="middle">30秒</text>
+<path d="M606.6666666666667 265v84" stroke="#cfdfed" stroke-opacity=".4" stroke-dasharray="3 4"/>
+<text x="606.6666666666667" y="368" fill="#a6c3da" text-anchor="middle">40秒</text>
+<path d="M733.3333333333334 265v84" stroke="#cfdfed" stroke-opacity=".4" stroke-dasharray="3 4"/>
+<text x="733.3333333333334" y="368" fill="#a6c3da" text-anchor="middle">50秒</text>
+<path d="M860 265v84" stroke="#cfdfed" stroke-opacity=".4" stroke-dasharray="3 4"/>
+<text x="860" y="368" fill="#a6c3da" text-anchor="middle">60秒</text>
+</g></svg>

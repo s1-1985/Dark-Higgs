@@ -4,7 +4,7 @@ import {worldForSprite,createWorldTemplate} from '../prototype/world3d.js';
 import {createVolumeFog} from '../prototype/fog3d.js';
 const files=['structure_colony','structure_colony_lbase','structure_colony_l3','node_higgs_l0','structure_derelict','terrain_rock','terrain_wreck','field_convoy','field_cache','field_trap','field_mine','drone_turret','drone_barrier','drone_buoy','drone_decoy','lure_ship','lure_sos','bcn_heat','fx_field_cloud','fx_field_storm','fx_field_vent','f2_fogborn_missile','f2_valkyr_boarder'];
 for(const file of files){
- const spec=worldForSprite({src:`https://game/assets/${file}.png?v=1`});assert(spec,file);
+ const spec=worldForSprite({src:`https://game/assets/${file}.png?v=1`});assert(spec,file);assert.equal(worldForSprite({src:`assets/webp/${file}.webp?v=1`})?.id,spec.id);
  const model=createWorldTemplate(spec),box=new T.Box3().setFromObject(model),size=box.getSize(new T.Vector3());
  assert([size.x,size.y,size.z].every(n=>Number.isFinite(n)&&n>.001),file+' must have volume');
  assert(model.children.length<=3,'geometry must be batched, not dozens of draw calls');
